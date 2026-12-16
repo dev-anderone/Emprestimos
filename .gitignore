@@ -5,3 +5,6 @@ dist/
 backend/uploads/
 *.log
 .DS_Store
+
+# Testes automáticos: ficam só no computador, não vão para o repositório
+*.test.ts
