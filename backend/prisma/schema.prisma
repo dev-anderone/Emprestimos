@@ -1,0 +1,354 @@
+// SGCD — Sistema de Gestão e Controlo de Dívidas
+// Modelo de dados (secção 10 da documentação).
+// Todas as tabelas de negócio têm empresaId (isolamento multi-empresa, RNF02).
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum EstadoEmpresa {
+  ACTIVA
+  SUSPENSA
+}
+
+enum TipoGrupo {
+  EMPRESA
+  ASSOCIACAO
+  MERCADO
+  FAMILIA
+  OUTRO
+}
+
+enum TipoMulta {
+  NENHUMA
+  PERCENTAGEM_PERIODO // % do capital por dia/semana/mês de atraso
+  VALOR_FIXO_UNICO // valor fixo, uma só vez
+  PERCENTAGEM_UNICA // % do capital, uma só vez
+  PERCENTAGEM_MES_DIARIA // % do capital ao mês, cobrada por dia de atraso (valor ÷ 30 por dia)
+}
+
+enum PeriodoMulta {
+  DIA
+  SEMANA
+  MES
+}
+
+enum EstadoEmprestimo {
+  ACTIVA
+  PARCIALMENTE_PAGA
+  EM_ATRASO
+  RENEGOCIADA
+  LIQUIDADA
+  INCOBRAVEL
+  CANCELADA
+}
+
+enum EstadoPagamento {
+  REGISTADO
+  COM_COMPROVATIVO
+  VALIDADO
+  ANULADO
+}
+
+enum GatilhoLembrete {
+  ANTES_VENCIMENTO
+  NO_VENCIMENTO
+  ENTRADA_ATRASO
+}
+
+enum EstadoNotificacao {
+  ENVIADO
+  FALHADO
+  SIMULADO
+}
+
+model Empresa {
+  id                      String        @id @default(cuid())
+  nome                    String
+  nuit                    String?
+  email                   String?
+  telefone                String?
+  endereco                String?
+  moeda                   String        @default("MT")
+  taxaJuroPadrao          Decimal       @default(0) @db.Decimal(7, 4)
+  tipoMultaPadrao         TipoMulta     @default(PERCENTAGEM_PERIODO)
+  periodoMultaPadrao      PeriodoMulta  @default(DIA)
+  valorMultaPadrao        Decimal       @default(0) @db.Decimal(14, 4)
+  tectoMultaPct           Decimal?      @db.Decimal(7, 4)
+  diasTolerancia          Int           @default(0)
+  comprovativoObrigatorio Boolean       @default(false)
+  /// Dinheiro que a empresa tem para emprestar. Disponível = capitalSocial − emprestado + capital recuperado.
+  capitalSocial           Decimal       @default(0) @db.Decimal(14, 2)
+  estado                  EstadoEmpresa @default(ACTIVA)
+  proximoRecibo           Int           @default(1)
+  criadoEm                DateTime      @default(now())
+
+  utilizadores  Utilizador[]
+  perfis        Perfil[]
+  grupos        Grupo[]
+  devedores     Devedor[]
+  emprestimos   Emprestimo[]
+  pagamentos    Pagamento[]
+  comprovativos Comprovativo[]
+  modelos       ModeloLembrete[]
+  notificacoes  Notificacao[]
+  auditoria     Auditoria[]
+  despesas      Despesa[]
+}
+
+model Utilizador {
+  id           String    @id @default(cuid())
+  empresaId    String?
+  perfilId     String?
+  nome         String
+  email        String    @unique
+  telefone     String?
+  senhaHash    String
+  activo       Boolean   @default(true)
+  superAdmin   Boolean   @default(false)
+  ultimoAcesso DateTime?
+  criadoEm     DateTime  @default(now())
+
+  empresa Empresa? @relation(fields: [empresaId], references: [id])
+  perfil  Perfil?  @relation(fields: [perfilId], references: [id])
+
+  gruposCriados       Grupo[]          @relation("GrupoCriadoPor")
+  devedoresCriados    Devedor[]        @relation("DevedorCriadoPor")
+  emprestimosCriados  Emprestimo[]     @relation("EmprestimoCriadoPor")
+  emprestimosAnulados Emprestimo[]     @relation("EmprestimoAnuladoPor")
+  pagamentosRegistados Pagamento[]     @relation("PagamentoRegistadoPor")
+  pagamentosAnulados  Pagamento[]      @relation("PagamentoAnuladoPor")
+  comprovativos       Comprovativo[]
+  despesasCriadas     Despesa[]
+  auditoria           Auditoria[]
+
+  @@index([empresaId])
+}
+
+model Perfil {
+  id         String   @id @default(cuid())
+  empresaId  String
+  nome       String
+  descricao  String?
+  // Códigos de permissão (ver src/permissoes.ts)
+  permissoes String[]
+  // Perfil de sistema (Proprietário): não pode ser alterado nem apagado
+  sistema    Boolean  @default(false)
+  criadoEm   DateTime @default(now())
+
+  empresa      Empresa      @relation(fields: [empresaId], references: [id])
+  utilizadores Utilizador[]
+
+  @@unique([empresaId, nome])
+}
+
+model Grupo {
+  id          String    @id @default(cuid())
+  empresaId   String
+  nome        String
+  tipo        TipoGrupo @default(EMPRESA)
+  contacto    String?
+  telefone    String?
+  criadoPorId String
+  criadoEm    DateTime  @default(now())
+
+  empresa   Empresa    @relation(fields: [empresaId], references: [id])
+  criadoPor Utilizador @relation("GrupoCriadoPor", fields: [criadoPorId], references: [id])
+  devedores Devedor[]
+
+  @@index([empresaId])
+}
+
+model Devedor {
+  id                     String   @id @default(cuid())
+  empresaId              String
+  grupoId                String?
+  nomeCompleto           String
+  documentoIdentificacao String?
+  telefone               String?
+  email                  String?
+  morada                 String?
+  observacoes            String?
+  taxaJuroIndividual     Decimal? @db.Decimal(7, 4)
+  lembretesActivos       Boolean  @default(true)
+  criadoPorId            String
+  criadoEm               DateTime @default(now())
+
+  empresa     Empresa      @relation(fields: [empresaId], references: [id])
+  grupo       Grupo?       @relation(fields: [grupoId], references: [id])
+  criadoPor   Utilizador   @relation("DevedorCriadoPor", fields: [criadoPorId], references: [id])
+  emprestimos Emprestimo[]
+
+  @@index([empresaId])
+  @@index([empresaId, documentoIdentificacao])
+}
+
+model Emprestimo {
+  id               String           @id @default(cuid())
+  empresaId        String
+  devedorId        String
+  capital          Decimal          @db.Decimal(14, 2)
+  taxaJuro         Decimal          @db.Decimal(7, 4)
+  juros            Decimal          @db.Decimal(14, 2)
+  dataEmprestimo   DateTime         @db.Date
+  dataDevolucao    DateTime         @db.Date
+  tipoMulta        TipoMulta
+  periodoMulta     PeriodoMulta     @default(DIA)
+  valorMulta       Decimal          @default(0) @db.Decimal(14, 4)
+  tectoMultaPct    Decimal?         @db.Decimal(7, 4)
+  diasTolerancia   Int              @default(0)
+  multaPerdoada    Decimal          @default(0) @db.Decimal(14, 2)
+  // Valores em cache, recalculados a cada pagamento e pela tarefa diária
+  multaAcumulada   Decimal          @default(0) @db.Decimal(14, 2)
+  saldo            Decimal          @default(0) @db.Decimal(14, 2)
+  estado           EstadoEmprestimo @default(ACTIVA)
+  lembretesActivos Boolean          @default(true)
+  observacoes      String?
+  motivoEstado     String?
+  criadoPorId      String
+  criadoEm         DateTime         @default(now())
+  anuladoPorId     String?
+  anuladoEm        DateTime?
+
+  empresa      Empresa       @relation(fields: [empresaId], references: [id])
+  devedor      Devedor       @relation(fields: [devedorId], references: [id])
+  criadoPor    Utilizador    @relation("EmprestimoCriadoPor", fields: [criadoPorId], references: [id])
+  anuladoPor   Utilizador?   @relation("EmprestimoAnuladoPor", fields: [anuladoPorId], references: [id])
+  pagamentos   Pagamento[]
+  notificacoes Notificacao[]
+
+  comprovativos Comprovativo[]
+  @@index([empresaId, estado])
+  @@index([devedorId])
+}
+
+model Pagamento {
+  id              String          @id @default(cuid())
+  empresaId       String
+  emprestimoId    String
+  numeroRecibo    Int
+  valor           Decimal         @db.Decimal(14, 2)
+  dataPagamento   DateTime        @db.Date
+  meioPagamento   String
+  referencia      String?
+  parteMulta      Decimal         @default(0) @db.Decimal(14, 2)
+  parteJuros      Decimal         @default(0) @db.Decimal(14, 2)
+  parteCapital    Decimal         @default(0) @db.Decimal(14, 2)
+  estado          EstadoPagamento @default(REGISTADO)
+  registadoPorId  String
+  registadoEm     DateTime        @default(now())
+  anuladoPorId    String?
+  anuladoEm       DateTime?
+  motivoAnulacao  String?
+
+  empresa       Empresa        @relation(fields: [empresaId], references: [id])
+  emprestimo    Emprestimo     @relation(fields: [emprestimoId], references: [id])
+  registadoPor  Utilizador     @relation("PagamentoRegistadoPor", fields: [registadoPorId], references: [id])
+  anuladoPor    Utilizador?    @relation("PagamentoAnuladoPor", fields: [anuladoPorId], references: [id])
+  comprovativos Comprovativo[]
+
+  @@unique([empresaId, numeroRecibo])
+  @@index([empresaId, dataPagamento])
+  @@index([emprestimoId])
+}
+
+model Comprovativo {
+  id             String   @id @default(cuid())
+  empresaId      String
+  /// De um pagamento (o devedor pagou) ou de um empréstimo (a empresa entregou o dinheiro).
+  pagamentoId    String?
+  emprestimoId   String?
+  ficheiro       String
+  nomeOriginal   String
+  tipo           String
+  tamanho        Int
+  carregadoPorId String
+  carregadoEm    DateTime @default(now())
+
+  empresa      Empresa    @relation(fields: [empresaId], references: [id])
+  pagamento    Pagamento?  @relation(fields: [pagamentoId], references: [id])
+  emprestimo   Emprestimo? @relation(fields: [emprestimoId], references: [id])
+  carregadoPor Utilizador @relation(fields: [carregadoPorId], references: [id])
+
+  @@index([pagamentoId])
+  @@index([emprestimoId])
+}
+
+model ModeloLembrete {
+  id               String          @id @default(cuid())
+  empresaId        String
+  nome             String
+  gatilho          GatilhoLembrete @default(ANTES_VENCIMENTO)
+  diasAntes        Int             @default(5)
+  horaEnvio        Int             @default(8)
+  assunto          String
+  corpo            String
+  copiaColaborador Boolean         @default(true)
+  activo           Boolean         @default(true)
+  criadoEm         DateTime        @default(now())
+
+  empresa      Empresa       @relation(fields: [empresaId], references: [id])
+  notificacoes Notificacao[]
+
+  @@index([empresaId])
+}
+
+model Notificacao {
+  id           String            @id @default(cuid())
+  empresaId    String
+  emprestimoId String
+  modeloId     String?
+  destinatario String
+  assunto      String
+  estado       EstadoNotificacao
+  erro         String?
+  enviadoEm    DateTime          @default(now())
+
+  empresa    Empresa         @relation(fields: [empresaId], references: [id])
+  emprestimo Emprestimo      @relation(fields: [emprestimoId], references: [id])
+  modelo     ModeloLembrete? @relation(fields: [modeloId], references: [id])
+
+  @@index([empresaId, enviadoEm])
+  @@index([emprestimoId, modeloId])
+}
+
+model Auditoria {
+  id           String   @id @default(cuid())
+  empresaId    String?
+  utilizadorId String?
+  accao        String
+  entidade     String
+  entidadeId   String?
+  antes        Json?
+  depois       Json?
+  detalhe      String?
+  dataHora     DateTime @default(now())
+
+  empresa    Empresa?    @relation(fields: [empresaId], references: [id])
+  utilizador Utilizador? @relation(fields: [utilizadorId], references: [id])
+
+  @@index([empresaId, dataHora])
+}
+
+/// Despesa da empresa (renda, salários, transporte…). Líquido = rendimento − despesas.
+model Despesa {
+  id          String   @id @default(cuid())
+  empresaId   String
+  descricao   String
+  categoria   String?
+  valor       Decimal  @db.Decimal(14, 2)
+  data        DateTime @db.Date
+  criadoPorId String
+  criadoEm    DateTime @default(now())
+
+  empresa   Empresa    @relation(fields: [empresaId], references: [id])
+  criadoPor Utilizador @relation(fields: [criadoPorId], references: [id])
+
+  @@index([empresaId, data])
+}

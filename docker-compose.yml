@@ -1,0 +1,35 @@
+﻿# Desenvolvimento: apenas a base de dados.
+#   docker compose up -d db
+# Produção (app + base de dados no mesmo servidor):
+#   docker compose --profile prod up -d --build
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sgcd
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sgcd}
+      POSTGRES_DB: sgcd
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  app:
+    profiles: ["prod"]
+    build: .
+    restart: unless-stopped
+    depends_on:
+      - db
+    env_file: .env.production
+    environment:
+      DATABASE_URL: postgresql://sgcd:${POSTGRES_PASSWORD:-sgcd}@db:5432/sgcd
+      UPLOAD_DIR: /data/uploads
+    ports:
+      - "3000:3000"
+    volumes:
+      - uploads:/data/uploads
+
+volumes:
+  pgdata:
+  uploads:
