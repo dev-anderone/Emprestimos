@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type Empresa, type PeriodoMulta, type TipoMulta } from '../api';
 import { useAuth } from '../auth';
-import { descreverMulta, mt, pct, PERIODOS, TIPOS_MULTA } from '../fmt';
+import { descreverMulta, lerValor, mt, pct, valorLido, PERIODOS, TIPOS_MULTA } from '../fmt';
 import { Botao, Cabecalho, Campo, Carregando, Cartao, Erro, Input, Select } from '../ui';
 
 type Form = Omit<Empresa, 'id' | 'taxaJuroPadrao' | 'valorMultaPadrao' | 'tectoMultaPct' | 'diasTolerancia' | 'capitalSocial' | 'nuit' | 'email' | 'telefone' | 'endereco'> & {
@@ -41,6 +41,7 @@ export default function EmpresaConfig() {
       diasTolerancia: String(e.diasTolerancia),
     });
   }, [q.data]);
+  const multaFixa = f?.tipoMultaPadrao === 'VALOR_FIXO_UNICO';
   const m = useMutation({
     mutationFn: () =>
       api.put('/empresa', {
@@ -53,11 +54,11 @@ export default function EmpresaConfig() {
         taxaJuroPadrao: n(f!.taxaJuroPadrao),
         tipoMultaPadrao: f!.tipoMultaPadrao,
         periodoMultaPadrao: f!.periodoMultaPadrao,
-        valorMultaPadrao: n(f!.valorMultaPadrao || '0'),
+        valorMultaPadrao: multaFixa ? lerValor(f!.valorMultaPadrao || '0') : n(f!.valorMultaPadrao || '0'),
         tectoMultaPct: f!.tectoMultaPct === '' ? null : n(f!.tectoMultaPct),
         diasTolerancia: Number(f!.diasTolerancia) || 0,
         comprovativoObrigatorio: f!.comprovativoObrigatorio,
-        capitalSocial: n(f!.capitalSocial || '0'),
+        capitalSocial: lerValor(f!.capitalSocial || '0'),
       }),
     onSuccess: () => {
       setGravado(true);
@@ -103,7 +104,7 @@ export default function EmpresaConfig() {
         </Cartao>
         <Cartao titulo="Capital social">
           <div className="grid gap-3 sm:grid-cols-3">
-            <Campo rotulo={`Capital social (${f.moeda})`}>
+            <Campo rotulo={`Capital social (${f.moeda})`} ajuda={valorLido(f.capitalSocial, f.moeda)}>
               <Input required inputMode="decimal" className="num" value={f.capitalSocial} onChange={set('capitalSocial')} />
             </Campo>
             <div>
@@ -166,7 +167,7 @@ export default function EmpresaConfig() {
           <p className="mt-3 rounded-sm bg-muted p-2 text-sm text-muted-foreground">
             Resumo:{' '}
             {descreverMulta(
-              { tipo: f.tipoMultaPadrao, periodo: f.periodoMultaPadrao, valor: n(f.valorMultaPadrao || '0'), tectoPct: f.tectoMultaPct === '' ? null : n(f.tectoMultaPct), diasTolerancia: Number(f.diasTolerancia) || 0 },
+              { tipo: f.tipoMultaPadrao, periodo: f.periodoMultaPadrao, valor: multaFixa ? lerValor(f.valorMultaPadrao || '0') : n(f.valorMultaPadrao || '0'), tectoPct: f.tectoMultaPct === '' ? null : n(f.tectoMultaPct), diasTolerancia: Number(f.diasTolerancia) || 0 },
               f.moeda,
             )}
           </p>

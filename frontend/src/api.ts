@@ -41,6 +41,7 @@ export function qs(params: Record<string, string | number | undefined | null>) {
 export type Estado = 'ACTIVA' | 'PARCIALMENTE_PAGA' | 'EM_ATRASO' | 'RENEGOCIADA' | 'LIQUIDADA' | 'INCOBRAVEL' | 'CANCELADA';
 export type TipoMulta = 'NENHUMA' | 'PERCENTAGEM_PERIODO' | 'VALOR_FIXO_UNICO' | 'PERCENTAGEM_UNICA' | 'PERCENTAGEM_MES_DIARIA';
 export type PeriodoMulta = 'DIA' | 'SEMANA' | 'MES';
+export type BaseMulta = 'CAPITAL_INICIAL' | 'CAPITAL_EM_DIVIDA';
 
 export interface Me {
   utilizador: { id: string; nome: string; email: string; superAdmin: boolean; perfil: string | null };
@@ -69,7 +70,7 @@ export interface Emprestimo {
   saldo: number;
   estado: Estado;
   liquidadoEm: string | null;
-  regraMulta: { tipo: TipoMulta; periodo: PeriodoMulta; valor: number; tectoPct: number | null; diasTolerancia: number };
+  regraMulta: { tipo: TipoMulta; periodo: PeriodoMulta; valor: number; tectoPct: number | null; diasTolerancia: number; base: BaseMulta };
   lembretesActivos: boolean;
   observacoes: string | null;
   motivoEstado: string | null;

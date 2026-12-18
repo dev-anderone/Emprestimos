@@ -8,3 +8,6 @@ backend/uploads/
 
 # Testes automáticos: ficam só no computador, não vão para o repositório
 *.test.ts
+
+# Artefacto de compilação
+*.tsbuildinfo

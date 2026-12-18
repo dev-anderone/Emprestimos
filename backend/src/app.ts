@@ -13,6 +13,7 @@ import { emprestimosRouter } from './rotas/emprestimos.js';
 import { empresaRouter } from './rotas/empresa.js';
 import { lembretesRouter } from './rotas/lembretes.js';
 import { relatoriosRouter } from './rotas/relatorios.js';
+import { config } from './config.js';
 import { errorHandler } from './util.js';
 
 // Mensagens de validação em português.
@@ -27,6 +28,8 @@ export function criarApp() {
   app.use((_req, res, next) => {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (config.cookieSecure) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
     next();
   });
 

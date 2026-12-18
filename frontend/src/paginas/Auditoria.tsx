@@ -22,13 +22,21 @@ const ACCOES: Record<string, string> = {
   ALTERAR: 'Alterou',
   APAGAR: 'Apagou',
   ANULAR: 'Anulou',
+  PEDIR_SENHA: 'Pediu nova palavra-passe',
+  REABRIR: 'Reabriu',
+  DESACTIVAR: 'Desactivou',
+  MARCAR_INCOBRAVEL: 'Marcou como incobrável',
+  SUSPENDER: 'Suspendeu',
+  REACTIVAR: 'Reactivou',
   PERDOAR_MULTA: 'Perdoou multa',
   CARREGAR_COMPROVATIVO: 'Anexou comprovativo',
   EXECUTAR_LEMBRETES: 'Enviou lembretes',
   ENTRADA: 'Entrou no sistema',
   ALTERAR_SENHA: 'Mudou a senha',
+  REDEFINIR_SENHA: 'Redefiniu a senha',
   DESCARREGAR_PDF: 'Descarregou PDF',
   EXPORTAR_CSV: 'Exportou CSV',
+  EXPORTAR_EXCEL: 'Exportou Excel',
 };
 
 export default function Auditoria() {

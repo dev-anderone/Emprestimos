@@ -193,7 +193,7 @@ export function Tabela({
       <div className="relative w-full overflow-x-auto">
         <table className="w-full table-fixed caption-bottom text-sm" style={{ minWidth: cabecalho.length * 120 }}>
           <thead>
-            <tr className="text-left">
+            <tr className="border-b border-foreground/25 text-left">
               {cabecalho.map((c, i) => (
                 <th key={i} className="h-7 px-3 align-middle text-[15px] font-medium text-foreground">
                   {c}
@@ -201,7 +201,7 @@ export function Tabela({
               ))}
             </tr>
           </thead>
-          <tbody className="text-[14px] text-foreground [&_td]:break-words">
+          <tbody className="text-[14px] text-foreground [&_td]:break-words [&>tr+tr]:border-t [&>tr+tr]:border-foreground/25">
             {visiveis}
           </tbody>
         </table>
@@ -261,4 +261,14 @@ export function Linha({ rotulo, valor, forte, cor }: { rotulo: ReactNode; valor:
       <span className={cx('num text-right text-sm', cor)}>{valor}</span>
     </div>
   );
+}
+
+/** Devolve o valor só depois de o utilizador parar de escrever (para não pesquisar a cada tecla). */
+export function useAtrasado<T>(valor: T, ms = 300): T {
+  const [v, setV] = useState(valor);
+  useEffect(() => {
+    const t = setTimeout(() => setV(valor), ms);
+    return () => clearTimeout(t);
+  }, [valor, ms]);
+  return v;
 }

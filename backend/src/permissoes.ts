@@ -9,7 +9,7 @@ export const PERMISSOES = {
   TAXA_INDIVIDUAL: 'Definir taxa de juro individual e ajustar condições do empréstimo',
   PAGAMENTOS_REGISTAR: 'Registar pagamentos',
   COMPROVATIVOS_CARREGAR: 'Carregar comprovativos',
-  MULTA_PERDOAR: 'Perdoar multa ou renegociar dívida',
+  MULTA_PERDOAR: 'Perdoar multa',
   REGISTOS_ANULAR: 'Anular empréstimo ou pagamento / marcar incobrável',
   CONSULTAR: 'Consultar dívidas e relatórios',
   PDF_DESCARREGAR: 'Descarregar PDF (histórico e lista de devedores)',

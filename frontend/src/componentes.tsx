@@ -107,6 +107,23 @@ export function SelectGrupo({ valor, mudar, todos = 'Todos os grupos', comSem = 
 }
 
 /** Descarrega um ficheiro gerado pela API (PDF/CSV) mantendo a sessão. */
-export function descarregar(url: string) {
-  window.open(`/api${url}`, '_blank', 'noopener');
+/** Descarrega um documento (PDF, Excel) sem sair da página; se o servidor recusar, mostra o motivo. */
+export async function descarregar(url: string) {
+  try {
+    const r = await fetch(`/api${url}`, { credentials: 'same-origin' });
+    if (!r.ok) {
+      const j = await r.json().catch(() => null);
+      throw new Error(j?.erro ?? 'Não foi possível gerar o documento.');
+    }
+    const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? 'documento';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = nome;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  } catch (e) {
+    alert((e as Error).message);
+  }
 }

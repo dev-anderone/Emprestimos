@@ -26,3 +26,7 @@ export const config = {
   },
   maxUploadBytes: 5 * 1024 * 1024,
 };
+
+if (config.isProd && /:\/\/sgcd:sgcd@/.test(process.env.DATABASE_URL ?? '')) {
+  console.warn('AVISO: a base de dados está com a senha de exemplo (sgcd). Defina POSTGRES_PASSWORD no ambiente do docker compose.');
+}

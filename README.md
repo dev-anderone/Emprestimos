@@ -7,7 +7,7 @@ Fase 1 inclui:
 - pagamentos com comprovativos e recibos
 - análise de facturação
 - alertas e lembretes por email
-- relatórios em PDF e CSV
+- relatórios em PDF e Excel
 - auditoria
 
 - `backend/`: API em Node + Express + Prisma (PostgreSQL)
@@ -98,6 +98,6 @@ Agende-as diariamente (cron) e guarde-as fora do servidor.
 ## Fica para fases seguintes
 
 - renegociação
-- recuperação de senha por email (hoje o proprietário redefine a senha em Equipa)
+- recuperação de senha por email (hoje o proprietário redefine a senha em Equipa, e o Super Administrador redefine a do proprietário em Empresas)
 - SMS e WhatsApp
 - portal do devedor

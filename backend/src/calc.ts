@@ -11,6 +11,8 @@ import { Decimal } from 'decimal.js';
 
 export type TipoMulta = 'NENHUMA' | 'PERCENTAGEM_PERIODO' | 'VALOR_FIXO_UNICO' | 'PERCENTAGEM_UNICA' | 'PERCENTAGEM_MES_DIARIA';
 export type PeriodoMulta = 'DIA' | 'SEMANA' | 'MES';
+/** Sobre que valor incide a multa: todo o valor emprestado ou só o capital que falta devolver. */
+export type BaseMulta = 'CAPITAL_INICIAL' | 'CAPITAL_EM_DIVIDA';
 export type EstadoEmprestimo =
   | 'ACTIVA'
   | 'PARCIALMENTE_PAGA'
@@ -29,6 +31,8 @@ export interface RegraMulta {
   tectoPct: number | null;
   /** Dias de tolerância após a data de devolução (RN05). */
   tolerancia: number;
+  /** Por omissão, o valor emprestado. */
+  base?: BaseMulta;
 }
 
 export interface EmprestimoCalc {
@@ -38,7 +42,8 @@ export interface EmprestimoCalc {
   dataEmprestimo: string;
   dataDevolucao: string;
   multa: RegraMulta;
-  multaPerdoadaCents: number;
+  /** Perdões de multa, cada um com a sua data: só valem daí em diante. */
+  perdoes: PerdaoCalc[];
   /** Estado definido manualmente (CANCELADA, INCOBRAVEL) — prevalece sobre o calculado. */
   estadoManual?: EstadoEmprestimo | null;
 }
@@ -47,6 +52,15 @@ export interface PagamentoCalc {
   id: string;
   valorCents: number;
   data: string;
+  /** Desempate dentro do mesmo dia (instante do registo, em ms). */
+  ordem?: number;
+}
+
+export interface PerdaoCalc {
+  valorCents: number;
+  data: string;
+  /** Desempate dentro do mesmo dia (instante do registo, em ms). */
+  ordem?: number;
 }
 
 export interface Imputacao {
@@ -158,43 +172,97 @@ export function multaNaData(capitalCents: number, dataDevolucao: string, regra: 
 }
 
 /**
+ * Multa bruta quando incide só sobre o capital que falta devolver.
+ * Cada período de atraso (dia, semana, mês) é cobrado sobre o capital em dívida no dia em
+ * que começa: o que o devedor devolve num dia só baixa a multa dos períodos seguintes.
+ * `devolvido` é o capital devolvido acumulado, por ordem de data.
+ */
+export function multaSobreEmDivida(capitalCents: number, dataDevolucao: string, regra: RegraMulta, data: string, devolvido: { data: string; totalCents: number }[]): number {
+  if (regra.tipo === 'NENHUMA' || regra.tipo === 'VALOR_FIXO_UNICO') return multaNaData(capitalCents, dataDevolucao, regra, data);
+  const duracao = regra.tipo === 'PERCENTAGEM_UNICA' ? Infinity : regra.tipo === 'PERCENTAGEM_MES_DIARIA' || regra.periodo === 'DIA' ? 1 : regra.periodo === 'SEMANA' ? 7 : 30;
+  // Períodos de atraso já começados numa data.
+  const periodosAte = (d: string) => {
+    const dias = diasDeAtraso(dataDevolucao, d, regra.tolerancia);
+    return dias <= 0 ? 0 : duracao === Infinity ? 1 : Math.ceil(dias / duracao);
+  };
+  const taxa = new Decimal(regra.valor).div(100).div(regra.tipo === 'PERCENTAGEM_MES_DIARIA' ? 30 : 1);
+  let total = new Decimal(0);
+  let emDivida = capitalCents;
+  let cobrados = 0;
+  for (const d of devolvido) {
+    if (d.data >= data) break;
+    const ate = periodosAte(d.data);
+    total = total.plus(taxa.mul(emDivida).mul(ate - cobrados));
+    cobrados = ate;
+    emDivida = capitalCents - d.totalCents;
+  }
+  total = total.plus(taxa.mul(emDivida).mul(periodosAte(data) - cobrados));
+  let multa = total.toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toNumber();
+  if (regra.tectoPct !== null && regra.tectoPct !== undefined) multa = Math.min(multa, pctDe(capitalCents, regra.tectoPct));
+  return multa;
+}
+
+/**
  * Calcula o estado completo de um empréstimo numa data, reaplicando todos os
  * pagamentos válidos por ordem cronológica. Cada pagamento é imputado
  * primeiro à multa acumulada até à sua data, depois aos juros e por fim ao
  * capital (RN06). Quando o saldo chega a zero a multa deixa de crescer.
+ *
+ * Um perdão de multa só conta a partir da sua data: não mexe na imputação dos
+ * pagamentos anteriores (o que já foi pago como multa continua pago como multa).
  */
 export function calcularEmprestimo(e: EmprestimoCalc, pagamentos: PagamentoCalc[], hoje: string): ResultadoEmprestimo {
   const capital = e.capitalCents;
   const juros = calcularJuros(capital, e.taxaJuro);
-  const multaLiquida = (d: string) =>
-    Math.max(0, multaNaData(capital, e.dataDevolucao, e.multa, d) - e.multaPerdoadaCents);
+  // Capital devolvido acumulado (só interessa quando a multa incide sobre o que falta devolver).
+  const devolvido: { data: string; totalCents: number }[] = [];
+  const multaBruta = (d: string) =>
+    e.multa.base === 'CAPITAL_EM_DIVIDA' ? multaSobreEmDivida(capital, e.dataDevolucao, e.multa, d, devolvido) : multaNaData(capital, e.dataDevolucao, e.multa, d);
 
-  const ordenados = [...pagamentos].sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
+  // Pagamentos e perdões numa só linha do tempo: por data e, no mesmo dia, pela ordem de registo.
+  type Evento = { data: string; ordem: number; pagamento?: PagamentoCalc; perdao?: PerdaoCalc };
+  const eventos: Evento[] = [
+    ...pagamentos.map((p) => ({ data: p.data, ordem: p.ordem ?? 0, pagamento: p })),
+    ...e.perdoes.map((p) => ({ data: p.data, ordem: p.ordem ?? 0, perdao: p })),
+  ].sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : a.ordem - b.ordem));
+
+  let perdoado = 0;
   let pagoMulta = 0;
   let pagoJuros = 0;
   let pagoCapital = 0;
   let excessoTotal = 0;
   let liquidadoEm: string | null = null;
   const imputacoes: Imputacao[] = [];
+  const multaLiquida = (d: string) => Math.max(0, multaBruta(d) - perdoado);
 
-  for (const p of ordenados) {
-    let resto = p.valorCents;
-    const devidoMulta = liquidadoEm ? 0 : Math.max(0, multaLiquida(p.data) - pagoMulta);
-    const m = Math.min(resto, devidoMulta);
-    resto -= m;
-    const j = Math.min(resto, juros - pagoJuros);
-    resto -= j;
-    const c = Math.min(resto, capital - pagoCapital);
-    resto -= c;
-    pagoMulta += m;
-    pagoJuros += j;
-    pagoCapital += c;
-    excessoTotal += resto;
-    imputacoes.push({ id: p.id, multaCents: m, jurosCents: j, capitalCents: c, excessoCents: resto });
-    if (!liquidadoEm && pagoCapital === capital && pagoJuros === juros && pagoMulta >= multaLiquida(p.data)) {
-      liquidadoEm = p.data;
+  for (const ev of eventos) {
+    if (ev.perdao) {
+      perdoado += ev.perdao.valorCents;
+    } else {
+      const p = ev.pagamento!;
+      let resto = p.valorCents;
+      const devidoMulta = liquidadoEm ? 0 : Math.max(0, multaLiquida(p.data) - pagoMulta);
+      const m = Math.min(resto, devidoMulta);
+      resto -= m;
+      const j = Math.min(resto, juros - pagoJuros);
+      resto -= j;
+      const c = Math.min(resto, capital - pagoCapital);
+      resto -= c;
+      pagoMulta += m;
+      pagoJuros += j;
+      pagoCapital += c;
+      if (c > 0) devolvido.push({ data: p.data, totalCents: pagoCapital });
+      excessoTotal += resto;
+      imputacoes.push({ id: p.id, multaCents: m, jurosCents: j, capitalCents: c, excessoCents: resto });
+    }
+    // Fica liquidado no dia em que nada sobra por pagar (por um pagamento ou por um perdão).
+    if (!liquidadoEm && pagoCapital === capital && pagoJuros === juros && pagoMulta >= multaLiquida(ev.data)) {
+      liquidadoEm = ev.data;
     }
   }
+
+  // Situação na data pedida: só contam os perdões concedidos até essa data.
+  perdoado = e.perdoes.filter((p) => p.data <= hoje).reduce((s, p) => s + p.valorCents, 0);
 
   const dataRef = liquidadoEm ?? hoje;
   const multa = liquidadoEm ? pagoMulta : Math.max(pagoMulta, multaLiquida(hoje));

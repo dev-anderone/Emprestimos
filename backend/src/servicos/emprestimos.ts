@@ -1,11 +1,14 @@
-import { Prisma, type Emprestimo, type Pagamento } from '@prisma/client';
+import { Prisma, type Emprestimo, type Pagamento, type PerdaoMulta } from '@prisma/client';
 import { calcularEmprestimo, type EmprestimoCalc, type ResultadoEmprestimo } from '../calc.js';
 import { prisma } from '../db.js';
 import { cents, dStr, hoje, money, num } from '../util.js';
 
 type Tx = Prisma.TransactionClient | typeof prisma;
 
-export function paraCalc(e: Emprestimo): EmprestimoCalc {
+/** Empréstimo com o que o cálculo precisa: pagamentos e perdões de multa. */
+export type EmprestimoCompleto = Emprestimo & { pagamentos: Pagamento[]; perdoes: PerdaoMulta[] };
+
+export function paraCalc(e: Emprestimo & { perdoes: PerdaoMulta[] }): EmprestimoCalc {
   return {
     capitalCents: cents(e.capital),
     taxaJuro: Number(e.taxaJuro.toString()),
@@ -17,18 +20,19 @@ export function paraCalc(e: Emprestimo): EmprestimoCalc {
       valor: Number(e.valorMulta.toString()),
       tectoPct: num(e.tectoMultaPct),
       tolerancia: e.diasTolerancia,
+      base: e.baseMulta,
     },
-    multaPerdoadaCents: cents(e.multaPerdoada),
+    perdoes: e.perdoes.map((p) => ({ valorCents: cents(p.valor), data: dStr(p.data), ordem: +p.criadoEm })),
     estadoManual: e.estado === 'CANCELADA' || e.estado === 'INCOBRAVEL' ? e.estado : null,
   };
 }
 
 const validos = (ps: Pagamento[]) => ps.filter((p) => p.estado !== 'ANULADO');
 
-export function calcular(e: Emprestimo & { pagamentos: Pagamento[] }, data = hoje()): ResultadoEmprestimo {
+export function calcular(e: EmprestimoCompleto, data = hoje()): ResultadoEmprestimo {
   return calcularEmprestimo(
     paraCalc(e),
-    validos(e.pagamentos).map((p) => ({ id: p.id, valorCents: cents(p.valor), data: dStr(p.dataPagamento) })),
+    validos(e.pagamentos).map((p) => ({ id: p.id, valorCents: cents(p.valor), data: dStr(p.dataPagamento), ordem: +p.registadoEm })),
     data,
   );
 }
@@ -37,8 +41,7 @@ const u = (c: number) => c / 100;
 
 /** Representação de um empréstimo para a API (valores em unidades da moeda). */
 export function resumo(
-  e: Emprestimo & {
-    pagamentos: Pagamento[];
+  e: EmprestimoCompleto & {
     devedor?: { id: string; nomeCompleto: string; telefone: string | null; email: string | null; grupo?: { id: string; nome: string } | null } | null;
     criadoPor?: { nome: string } | null;
   },
@@ -73,6 +76,7 @@ export function resumo(
       valor: Number(e.valorMulta.toString()),
       tectoPct: num(e.tectoMultaPct),
       diasTolerancia: e.diasTolerancia,
+      base: e.baseMulta,
     },
     lembretesActivos: e.lembretesActivos,
     observacoes: e.observacoes,
@@ -89,7 +93,7 @@ export type ResumoEmprestimo = ReturnType<typeof resumo>;
  * (multa/juros/capital) e actualiza os valores em cache.
  */
 export async function recalcularEPersistir(tx: Tx, empresaId: string, emprestimoId: string) {
-  const e = await tx.emprestimo.findFirstOrThrow({ where: { id: emprestimoId, empresaId }, include: { pagamentos: true } });
+  const e = await tx.emprestimo.findFirstOrThrow({ where: { id: emprestimoId, empresaId }, include: { pagamentos: true, perdoes: true } });
   const r = calcular(e);
   for (const imp of r.imputacoes) {
     const p = e.pagamentos.find((x) => x.id === imp.id)!;
@@ -111,6 +115,7 @@ export async function recalcularEPersistir(tx: Tx, empresaId: string, emprestimo
 
 export const includeLista = {
   pagamentos: true,
+  perdoes: true,
   devedor: { select: { id: true, nomeCompleto: true, telefone: true, email: true, grupo: { select: { id: true, nome: true } } } },
   criadoPor: { select: { nome: true } },
 } satisfies Prisma.EmprestimoInclude;

@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, qs, type Emprestimo } from '../api';
 import { useAuth } from '../auth';
 import { ListaEmprestimos, SelectGrupo } from '../componentes';
-import { Botao, Cabecalho, Carregando, Cartao, Erro, Input, Select } from '../ui';
+import { Botao, Cabecalho, Carregando, Cartao, Erro, Input, Select, useAtrasado } from '../ui';
 
 const FILTROS: Record<string, string> = {
   abertos: 'ACTIVA,PARCIALMENTE_PAGA,EM_ATRASO,RENEGOCIADA',
@@ -28,9 +28,10 @@ export default function Emprestimos() {
     else n.delete(k);
     setSp(n, { replace: true });
   };
+  const buscaLenta = useAtrasado(busca);
   const q = useQuery({
-    queryKey: ['emprestimos', filtro, grupoId, busca],
-    queryFn: () => api.get<Emprestimo[]>(`/emprestimos${qs({ estado: FILTROS[filtro], grupoId, busca })}`),
+    queryKey: ['emprestimos', filtro, grupoId, buscaLenta],
+    queryFn: () => api.get<Emprestimo[]>(`/emprestimos${qs({ estado: FILTROS[filtro], grupoId, busca: buscaLenta })}`),
     placeholderData: (a) => a,
   });
   return (

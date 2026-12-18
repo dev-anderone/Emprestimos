@@ -157,9 +157,11 @@ function FormUtil({ inicial, perfis, depois }: { inicial?: Util; perfis: Perfil[
           </Select>
         </Campo>
       </div>
+      {!eu && (
       <Campo rotulo={inicial ? 'Nova senha' : 'Senha inicial *'} ajuda={inicial ? 'Deixe vazio para manter. Mínimo 8 caracteres.' : 'Mínimo 8 caracteres. Entregue-a ao colaborador.'}>
         <Input type="text" autoComplete="new-password" required={!inicial} minLength={8} value={f.senha} onChange={(e) => setF({ ...f, senha: e.target.value })} />
       </Campo>
+      )}
       {inicial && !eu && (
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={f.activo} onChange={(e) => setF({ ...f, activo: e.target.checked })} />

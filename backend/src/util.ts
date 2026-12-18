@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import { config } from './config.js';
 import { deCents, paraCents } from './calc.js';
 
@@ -9,6 +9,15 @@ export class HttpError extends Error {
     super(message);
   }
 }
+
+/** Data 'AAAA-MM-DD' que existe mesmo no calendário. */
+export const zData = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'data no formato AAAA-MM-DD')
+  .refine((s) => {
+    const d = new Date(`${s}T00:00:00.000Z`);
+    return !Number.isNaN(+d) && d.toISOString().slice(0, 10) === s;
+  }, 'data inválida');
 
 export const notFound = (what = 'Registo') => new HttpError(404, `${what} não encontrado.`);
 

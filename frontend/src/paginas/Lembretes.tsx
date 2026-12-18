@@ -32,7 +32,7 @@ const EST: Record<string, { l: string; c: string }> = {
   SIMULADO: { l: 'Simulado', c: 'bg-muted text-muted-foreground' },
   FALHADO: { l: 'Falhou', c: 'bg-primary text-primary-foreground' },
 };
-const CAMPOS = ['{nome_devedor}', '{valor_a_pagar}', '{data_devolucao}', '{dias_restantes}', '{empresa}'];
+const CAMPOS = ['{nome_devedor}', '{valor_a_pagar}', '{data_devolucao}', '{dias_restantes}', '{dias_atraso}', '{empresa}'];
 
 export default function Lembretes() {
   const { pode } = useAuth();

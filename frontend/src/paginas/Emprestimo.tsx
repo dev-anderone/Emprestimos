@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Bell, BellOff, FileDown, Gift, Paperclip, Plus, Upload, XCircle } from 'lucide-react';
+import { Ban, Bell, BellOff, FileDown, Gift, Percent, Receipt, RotateCcw, Paperclip, Plus, Upload, XCircle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, type EmprestimoDetalhe, type Pagamento } from '../api';
 import { useAuth } from '../auth';
 import { descarregar } from '../componentes';
-import { data, dataHora, descreverMulta, hojeISO, MEIOS_PAGAMENTO, mt, pct } from '../fmt';
+import { BASES_MULTA, data, dataHora, descreverMulta, hojeISO, lerValor, MEIOS_PAGAMENTO, mt, pct, valorLido } from '../fmt';
 import { Badge, Botao, Cabecalho, Campo, Carregando, Cartao, Erro, EstadoBadge, Input, Linha, Modal, Select, Textarea } from '../ui';
 
 const ESTADO_PAG: Record<Pagamento['estado'], { label: string; cor: string }> = {
@@ -15,7 +15,7 @@ const ESTADO_PAG: Record<Pagamento['estado'], { label: string; cor: string }> = 
   ANULADO: { label: 'Anulado', cor: 'bg-muted text-muted-foreground line-through' },
 };
 
-type Accao = { tipo: 'pagar' } | { tipo: 'perdoar' } | { tipo: 'estado'; estado: 'CANCELADA' | 'INCOBRAVEL' } | { tipo: 'anular'; p: Pagamento } | { tipo: 'anexar'; p: Pagamento } | { tipo: 'anexar-emprestimo' };
+type Accao = { tipo: 'pagar' } | { tipo: 'perdoar' } | { tipo: 'base' } | { tipo: 'reabrir' } | { tipo: 'estado'; estado: 'CANCELADA' | 'INCOBRAVEL' } | { tipo: 'anular'; p: Pagamento } | { tipo: 'anexar'; p: Pagamento } | { tipo: 'anexar-emprestimo' };
 
 export default function Emprestimo() {
   const { id } = useParams();
@@ -25,7 +25,7 @@ export default function Emprestimo() {
   const q = useQuery({ queryKey: ['emprestimo', id], queryFn: () => api.get<EmprestimoDetalhe>(`/emprestimos/${id}`) });
   const actualizar = () => {
     setAccao(null);
-    for (const k of ['emprestimo', 'emprestimos', 'devedor', 'devedores', 'painel', 'alertas', 'grupos']) qc.invalidateQueries({ queryKey: [k] });
+    for (const k of ['emprestimo', 'emprestimos', 'emprestimos-painel', 'devedor', 'devedores', 'painel', 'alertas', 'grupos']) qc.invalidateQueries({ queryKey: [k] });
   };
   const lembretes = useMutation({
     mutationFn: (activo: boolean) => api.patch(`/emprestimos/${id}/lembretes`, { activo }),
@@ -36,7 +36,9 @@ export default function Emprestimo() {
   if (q.error) return <Erro erro={q.error} />;
   const e = q.data!;
   const aberto = !['LIQUIDADA', 'CANCELADA', 'INCOBRAVEL'].includes(e.estado);
-  const multaPorPagar = Math.max(0, e.multa - e.multaPerdoada - e.pagoMulta);
+  // `multa` já vem com o perdão descontado.
+  const multaPorPagar = Math.max(0, e.multa - e.pagoMulta);
+  const outraBase = e.regraMulta.base === 'CAPITAL_INICIAL' ? 'CAPITAL_EM_DIVIDA' : 'CAPITAL_INICIAL';
 
   return (
     <div>
@@ -105,7 +107,7 @@ export default function Emprestimo() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={`num font-semibold ${p.estado === 'ANULADO' ? 'line-through' : ''}`}>{mt(p.valor)}</span>
                         <Badge cor={ESTADO_PAG[p.estado].cor}>{ESTADO_PAG[p.estado].label}</Badge>
-                        <span className="text-xs text-muted-foreground">Pagamento nº {p.numeroRecibo}</span>
+                        <span className="text-xs text-muted-foreground">Recibo n.º {String(p.numeroRecibo).padStart(6, '0')}</span>
                       </div>
                       <div className="mt-0.5 text-xs text-muted-foreground">
                         {data(p.dataPagamento)} · {p.meioPagamento}
@@ -133,6 +135,9 @@ export default function Emprestimo() {
                     </div>
                     {p.estado !== 'ANULADO' && (
                       <div className="flex gap-1">
+                        <IconeBotao titulo="Recibo" onClick={() => descarregar(`/pagamentos/${p.id}/recibo`)}>
+                          <Receipt className="size-4" />
+                        </IconeBotao>
                         {pode('COMPROVATIVOS_CARREGAR') && (
                           <IconeBotao titulo="Anexar comprovativo" onClick={() => setAccao({ tipo: 'anexar', p })}>
                             <Upload className="size-4" />
@@ -181,7 +186,7 @@ export default function Emprestimo() {
             )}
             <Linha rotulo="Capital" valor={mt(e.capital)} />
             <Linha rotulo={`Juros (${pct(e.taxaJuro, 2)})`} valor={mt(e.juros)} />
-            <Linha rotulo="Multa acumulada" valor={mt(e.multa)} />
+            <Linha rotulo="Multa acumulada" valor={mt(e.multa + e.multaPerdoada)} />
             {e.multaPerdoada > 0 && <Linha rotulo="Multa perdoada" valor={`− ${mt(e.multaPerdoada)}`} />}
             <div className="my-1 border-t border-border" />
             <Linha rotulo="Total da dívida" valor={mt(e.totalDivida)} forte />
@@ -199,9 +204,14 @@ export default function Emprestimo() {
                   {e.lembretesActivos ? 'Desligar lembretes' : 'Ligar lembretes'}
                 </Botao>
               )}
-              {pode('MULTA_PERDOAR') && multaPorPagar > 0 && (
+              {pode('MULTA_PERDOAR') && multaPorPagar > 0 && e.estado !== 'CANCELADA' && (
                 <Botao variante="secundario" onClick={() => setAccao({ tipo: 'perdoar' })}>
                   <Gift className="size-4" /> Perdoar multa
+                </Botao>
+              )}
+              {pode('TAXA_INDIVIDUAL') && aberto && e.regraMulta.tipo !== 'NENHUMA' && e.regraMulta.tipo !== 'VALOR_FIXO_UNICO' && (
+                <Botao variante="secundario" onClick={() => setAccao({ tipo: 'base' })}>
+                  <Percent className="size-4" /> Multa sobre: {BASES_MULTA[e.regraMulta.base].toLowerCase()}
                 </Botao>
               )}
               {pode('PDF_DESCARREGAR') && (
@@ -217,6 +227,11 @@ export default function Emprestimo() {
               {pode('REGISTOS_ANULAR') && e.estado !== 'CANCELADA' && (
                 <Botao variante="secundario" onClick={() => setAccao({ tipo: 'estado', estado: 'CANCELADA' })}>
                   <XCircle className="size-4" /> Anular empréstimo
+                </Botao>
+              )}
+              {pode('REGISTOS_ANULAR') && (e.estado === 'CANCELADA' || e.estado === 'INCOBRAVEL') && (
+                <Botao variante="secundario" onClick={() => setAccao({ tipo: 'reabrir' })}>
+                  <RotateCcw className="size-4" /> Reabrir empréstimo
                 </Botao>
               )}
               {lembretes.error && <Erro erro={lembretes.error} />}
@@ -240,6 +255,20 @@ export default function Emprestimo() {
           botao="Perdoar"
           depois={actualizar}
         />
+      </Modal>
+      <Modal aberto={accao?.tipo === 'base'} fechar={() => setAccao(null)} titulo="Multa sobre que valor">
+        {accao?.tipo === 'base' && (
+          <FormJustificado
+            url={`/emprestimos/${e.id}/base-multa`}
+            extra={{ base: outraBase }}
+            texto={`Passa a incidir sobre: ${BASES_MULTA[outraBase].toLowerCase()}. A multa e a repartição dos pagamentos já feitos são recalculadas.`}
+            botao="Mudar"
+            depois={actualizar}
+          />
+        )}
+      </Modal>
+      <Modal aberto={accao?.tipo === 'reabrir'} fechar={() => setAccao(null)} titulo="Reabrir empréstimo">
+        {accao?.tipo === 'reabrir' && <FormJustificado url={`/emprestimos/${e.id}/reabrir`} texto="O empréstimo volta a contar como dívida e a aceitar pagamentos." botao="Reabrir" depois={actualizar} />}
       </Modal>
       <Modal aberto={accao?.tipo === 'estado'} fechar={() => setAccao(null)} titulo={accao?.tipo === 'estado' && accao.estado === 'CANCELADA' ? 'Anular empréstimo' : 'Marcar como incobrável'}>
         {accao?.tipo === 'estado' && (
@@ -293,14 +322,18 @@ function FormPagamento({ e, depois }: { e: EmprestimoDetalhe; depois: () => void
   const m = useMutation({
     mutationFn: () => {
       const fd = new FormData();
-      fd.set('valor', String(Number(f.valor.replace(/\s/g, '').replace(',', '.'))));
+      fd.set('valor', String(lerValor(f.valor)));
       fd.set('dataPagamento', f.dataPagamento);
       fd.set('meioPagamento', f.meioPagamento);
       if (f.referencia) fd.set('referencia', f.referencia);
       if (ficheiro) fd.set('comprovativo', ficheiro);
-      return api.post('/emprestimos/' + e.id + '/pagamentos', fd);
+      return api.post<{ id: string }>('/emprestimos/' + e.id + '/pagamentos', fd);
     },
-    onSuccess: depois,
+    onSuccess: (p) => {
+      depois();
+      // O recibo sai logo a seguir ao pagamento.
+      void descarregar(`/pagamentos/${p.id}/recibo`);
+    },
   });
   const enviar = (ev: FormEvent) => {
     ev.preventDefault();
@@ -315,7 +348,7 @@ function FormPagamento({ e, depois }: { e: EmprestimoDetalhe; depois: () => void
         </button>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <Campo rotulo="Valor *">
+        <Campo rotulo="Valor *" ajuda={valorLido(f.valor)}>
           <Input required inputMode="decimal" value={f.valor} onChange={(ev) => setF({ ...f, valor: ev.target.value })} className="num" autoFocus />
         </Campo>
         <Campo rotulo="Data *">
@@ -368,7 +401,7 @@ function FormJustificado({
   const [justificacao, setJ] = useState('');
   const [valor, setValor] = useState(comValor != null ? String(comValor).replace('.', ',') : '');
   const m = useMutation({
-    mutationFn: () => api.post(url, { ...extra, justificacao, ...(comValor != null ? { valor: Number(valor.replace(/\s/g, '').replace(',', '.')) } : {}) }),
+    mutationFn: () => api.post(url, { ...extra, justificacao, ...(comValor != null ? { valor: lerValor(valor) } : {}) }),
     onSuccess: depois,
   });
   const enviar = (ev: FormEvent) => {
@@ -379,7 +412,7 @@ function FormJustificado({
     <form onSubmit={enviar} className="space-y-3">
       <p className="text-sm text-muted-foreground">{texto}</p>
       {comValor != null && (
-        <Campo rotulo="Valor a perdoar">
+        <Campo rotulo="Valor a perdoar" ajuda={valorLido(valor)}>
           <Input required inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} className="num" />
         </Campo>
       )}

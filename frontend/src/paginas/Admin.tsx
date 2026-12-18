@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { dir } from '../componentes';
 import { api } from '../api';
 import { dataHora } from '../fmt';
-import { Badge, Botao, Cabecalho, Campo, Carregando, Cartao, Erro, Input, Modal, Tabela, td, tdNum } from '../ui';
+import { Badge, Botao, Cabecalho, Campo, Carregando, Cartao, Erro, Input, Modal, Select, Tabela, td, tdNum } from '../ui';
 
 interface EmpresaAdmin {
   id: string;
@@ -17,11 +17,13 @@ interface EmpresaAdmin {
   utilizadores: number;
   devedores: number;
   emprestimos: number;
+  proprietarios: { id: string; nome: string; email: string; activo: boolean }[];
 }
 
 export default function Admin() {
   const qc = useQueryClient();
   const [nova, setNova] = useState(false);
+  const [senha, setSenha] = useState<EmpresaAdmin | null>(null);
   const q = useQuery({ queryKey: ['admin-empresas'], queryFn: () => api.get<EmpresaAdmin[]>('/admin/empresas') });
   const estado = useMutation({
     mutationFn: (v: { id: string; estado: 'ACTIVA' | 'SUSPENSA' }) => api.patch(`/admin/empresas/${v.id}/estado`, { estado: v.estado }),
@@ -57,6 +59,11 @@ export default function Admin() {
                 <td className={`${td} whitespace-nowrap`}>{dataHora(e.criadoEm)}</td>
                 <td className={td}>{e.estado === 'ACTIVA' ? <Badge cor="border text-foreground">Activa</Badge> : <Badge cor="bg-primary text-primary-foreground">Suspensa</Badge>}</td>
                 <td className={`${td} text-right`}>
+                  {e.proprietarios.length > 0 && (
+                    <Botao variante="fantasma" onClick={() => setSenha(e)}>
+                      Redefinir senha
+                    </Botao>
+                  )}
                   <Botao
                     variante="fantasma"
                     onClick={() => {
@@ -74,6 +81,9 @@ export default function Admin() {
       </Cartao>
       <Modal aberto={nova} fechar={() => setNova(false)} titulo="Nova empresa">
         <FormEmpresa depois={() => setNova(false)} />
+      </Modal>
+      <Modal aberto={!!senha} fechar={() => setSenha(null)} titulo="Redefinir senha do Proprietário">
+        {senha && <FormSenha empresa={senha} depois={() => setSenha(null)} />}
       </Modal>
     </div>
   );
@@ -138,6 +148,46 @@ function FormEmpresa({ depois }: { depois: () => void }) {
       <div className="flex justify-end">
         <Botao type="submit" carregando={m.isPending}>
           Criar empresa
+        </Botao>
+      </div>
+    </form>
+  );
+}
+
+function FormSenha({ empresa, depois }: { empresa: EmpresaAdmin; depois: () => void }) {
+  const qc = useQueryClient();
+  const [utilizadorId, setUtilizadorId] = useState(empresa.proprietarios[0].id);
+  const [novaSenha, setNovaSenha] = useState('');
+  const m = useMutation({
+    mutationFn: () => api.post(`/admin/empresas/${empresa.id}/proprietarios/${utilizadorId}/senha`, { novaSenha }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['admin-empresas'] });
+      depois();
+    },
+  });
+  const enviar = (e: FormEvent) => {
+    e.preventDefault();
+    m.mutate();
+  };
+  return (
+    <form onSubmit={enviar} className="space-y-3">
+      <Campo rotulo="Proprietário">
+        <Select value={utilizadorId} onChange={(e) => setUtilizadorId(e.target.value)}>
+          {empresa.proprietarios.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.nome} — {p.email}
+              {p.activo ? '' : ' (inactivo)'}
+            </option>
+          ))}
+        </Select>
+      </Campo>
+      <Campo rotulo="Nova senha *" ajuda="Mínimo 8 caracteres.">
+        <Input type="text" autoComplete="new-password" required minLength={8} value={novaSenha} onChange={(e) => setNovaSenha(e.target.value)} autoFocus />
+      </Campo>
+      <Erro erro={m.error} />
+      <div className="flex justify-end">
+        <Botao type="submit" carregando={m.isPending}>
+          Redefinir senha
         </Botao>
       </div>
     </form>

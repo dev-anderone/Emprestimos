@@ -1,26 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Search } from 'lucide-react';
+import { FileDown, FileSpreadsheet, Plus, Search } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError, qs, type DevedorFicha, type DevedorLinha } from '../api';
 import { useAuth } from '../auth';
-import { dir, SelectGrupo, useGrupos } from '../componentes';
+import { descarregar, dir, SelectGrupo, useGrupos } from '../componentes';
 import { mt } from '../fmt';
-import { Badge, Botao, Cabecalho, Campo, Carregando, Cartao, Erro, Input, Modal, Select, Tabela, Textarea, td, tdNum } from '../ui';
+import { Badge, Botao, Cabecalho, Campo, Carregando, Cartao, Erro, Input, Modal, Select, Tabela, Textarea, td, tdNum, useAtrasado } from '../ui';
 
 export default function Devedores() {
   const { pode } = useAuth();
   const nav = useNavigate();
   const [sp, setSp] = useSearchParams();
   const situacao = sp.get('situacao') ?? '';
-  const [busca, setBusca] = useState(sp.get('busca') ?? '');
+  const buscaDoEndereco = sp.get('busca') ?? '';
+  const [busca, setBusca] = useState(buscaDoEndereco);
   // A pesquisa da barra de topo chega pelo endereço (?busca=).
-  useEffect(() => setBusca(sp.get('busca') ?? ''), [sp]);
+  useEffect(() => setBusca(buscaDoEndereco), [buscaDoEndereco]);
+  const buscaLenta = useAtrasado(busca);
   const [grupoId, setGrupoId] = useState('');
   const [novo, setNovo] = useState(false);
   const q = useQuery({
-    queryKey: ['devedores', busca, grupoId],
-    queryFn: () => api.get<DevedorLinha[]>(`/devedores${qs({ busca, grupoId })}`),
+    queryKey: ['devedores', buscaLenta, grupoId],
+    queryFn: () => api.get<DevedorLinha[]>(`/devedores${qs({ busca: buscaLenta, grupoId })}`),
     placeholderData: (a) => a,
   });
   // ?situacao=atraso mostra só quem tem empréstimos em atraso (é assim que o card do Painel abre).
@@ -28,6 +30,16 @@ export default function Devedores() {
   return (
     <div>
       <Cabecalho titulo="Devedores" sub={q.data ? `${lista.length} registo(s)` : undefined}>
+        {pode('PDF_DESCARREGAR') && (
+          <>
+            <Botao variante="secundario" onClick={() => descarregar(`/relatorios/devedores/xlsx${qs({ grupoId, estado: situacao === 'atraso' ? 'EM_ATRASO' : '' })}`)}>
+              <FileSpreadsheet className="size-4" /> Excel
+            </Botao>
+            <Botao variante="secundario" onClick={() => descarregar(`/relatorios/devedores/pdf${qs({ grupoId, estado: situacao === 'atraso' ? 'EM_ATRASO' : '' })}`)}>
+              <FileDown className="size-4" /> PDF
+            </Botao>
+          </>
+        )}
         {pode('DEVEDORES_GERIR') && (
           <Botao onClick={() => setNovo(true)}>
             <Plus className="size-4" /> Novo devedor
@@ -199,6 +211,15 @@ export function FormDevedor({ inicial, depois }: { inicial?: DevedorFicha; depoi
           </Select>
         </Campo>
       </div>
+      {pode('TAXA_INDIVIDUAL') && (
+        <Campo rotulo="Taxa de juro individual (%)" ajuda="Vazio = taxa da empresa.">
+          <Input inputMode="decimal" value={f.taxaJuroIndividual} onChange={set('taxaJuroIndividual')} />
+        </Campo>
+      )}
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={f.lembretesActivos} onChange={(e) => setF({ ...f, lembretesActivos: e.target.checked })} />
+        Enviar lembretes por email
+      </label>
       <Campo rotulo="Observações">
         <Textarea rows={2} value={f.observacoes} onChange={set('observacoes')} />
       </Campo>

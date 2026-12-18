@@ -69,6 +69,7 @@ export default function Devedor() {
           <Linha rotulo="Telefone" valor={d.telefone ?? '—'} />
           <Linha rotulo="Email" valor={d.email ?? '—'} />
           <Linha rotulo="Morada" valor={d.morada ?? '—'} />
+          <Linha rotulo="Taxa de juro" valor={d.taxaJuroIndividual != null ? pct(d.taxaJuroIndividual, 4) : 'Da empresa'} />
           <Linha rotulo="Registado por" valor={d.criadoPor} />
           <Linha rotulo="Em" valor={dataHora(d.criadoEm)} />
           {d.observacoes && <p className="mt-2 whitespace-pre-line border-t border-border pt-2 text-sm text-muted-foreground">{d.observacoes}</p>}

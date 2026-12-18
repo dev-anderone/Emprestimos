@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
 import { dir } from '../componentes';
-import { data, hojeISO, mt } from '../fmt';
+import { data, hojeISO, lerValor, mt, valorLido } from '../fmt';
 import { Botao, Cabecalho, Campo, Carregando, Cartao, Erro, Input, Kpi, Modal, Tabela, td, tdNum } from '../ui';
 
 interface Despesa {
@@ -16,7 +16,6 @@ interface Despesa {
   criadoPor: string;
 }
 const CATEGORIAS = ['Renda', 'Salários', 'Transporte', 'Comunicações', 'Material', 'Impostos e taxas', 'Outra'];
-const n = (s: string) => Number(s.replace(/\s/g, '').replace(',', '.'));
 
 export default function Despesas() {
   const { pode } = useAuth();
@@ -88,7 +87,7 @@ function FormDespesa({ inicial, depois }: { inicial?: Despesa; depois: () => voi
     qc.invalidateQueries({ queryKey: ['painel'] });
     depois();
   };
-  const corpo = () => ({ descricao: f.descricao, categoria: f.categoria || null, valor: n(f.valor), data: f.data });
+  const corpo = () => ({ descricao: f.descricao, categoria: f.categoria || null, valor: lerValor(f.valor), data: f.data });
   const m = useMutation({ mutationFn: () => (inicial ? api.put(`/despesas/${inicial.id}`, corpo()) : api.post('/despesas', corpo())), onSuccess: ok });
   const apagar = useMutation({ mutationFn: () => api.del(`/despesas/${inicial!.id}`), onSuccess: ok });
   const enviar = (e: FormEvent) => {
@@ -101,7 +100,7 @@ function FormDespesa({ inicial, depois }: { inicial?: Despesa; depois: () => voi
         <Input required minLength={2} value={f.descricao} onChange={(e) => setF({ ...f, descricao: e.target.value })} autoFocus />
       </Campo>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Campo rotulo="Valor *">
+        <Campo rotulo="Valor *" ajuda={valorLido(f.valor)}>
           <Input required inputMode="decimal" placeholder="0,00" className="num" value={f.valor} onChange={(e) => setF({ ...f, valor: e.target.value })} />
         </Campo>
         <Campo rotulo="Data *">

@@ -37,17 +37,28 @@ export function emitirToken(res: Response, userId: string) {
   });
 }
 
-async function carregar(req: Request): Promise<Ctx | null> {
+/** Instante (ao segundo) a partir do qual as sessões de um utilizador contam: as anteriores ficam sem efeito. */
+export const novoInicioDeSessoes = () => new Date(Math.floor(Date.now() / 1000) * 1000);
+
+/** Lê o token do pedido; null se não houver ou for inválido. */
+export function lerToken(req: Request): { uid: string; iat: number } | null {
   const token = req.cookies?.[COOKIE] ?? req.headers.authorization?.replace(/^Bearer /, '');
   if (!token) return null;
-  let uid: string;
   try {
-    uid = (jwt.verify(token, config.jwtSecret) as { uid: string }).uid;
+    return jwt.verify(token, config.jwtSecret) as { uid: string; iat: number };
   } catch {
     return null;
   }
+}
+
+async function carregar(req: Request): Promise<Ctx | null> {
+  const t = lerToken(req);
+  if (!t) return null;
+  const uid = t.uid;
   const u = await prisma.utilizador.findUnique({ where: { id: uid }, include: { perfil: true, empresa: true } });
   if (!u || !u.activo) return null;
+  // A senha mudou ou a sessão foi terminada depois de este token ser emitido.
+  if (u.sessoesDesde && t.iat * 1000 < +u.sessoesDesde) return null;
   if (!u.superAdmin && (!u.empresa || u.empresa.estado !== 'ACTIVA')) {
     throw new HttpError(403, 'A sua empresa está suspensa. Contacte o administrador da plataforma.');
   }
@@ -87,6 +98,14 @@ export const exigir =
     if (!perms.every((p) => req.ctx.permissoes.has(p))) {
       throw new HttpError(403, 'Não tem permissão para esta operação.');
     }
+    next();
+  };
+
+/** Basta ter uma das permissões. */
+export const exigirUma =
+  (...perms: Permissao[]) =>
+  (req: Request, _res: Response, next: NextFunction) => {
+    if (!perms.some((p) => req.ctx.permissoes.has(p))) throw new HttpError(403, 'Não tem permissão para esta operação.');
     next();
   };
 

@@ -25,6 +25,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const f = () => {
+      // Nada do utilizador anterior fica em memória para quem entrar a seguir.
+      qc.clear();
       qc.setQueryData(['me'], null);
     };
     window.addEventListener('sgcd:sessao-expirada', f);

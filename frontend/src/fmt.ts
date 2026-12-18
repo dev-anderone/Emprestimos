@@ -1,4 +1,4 @@
-import type { Estado, PeriodoMulta, TipoMulta } from './api';
+import type { BaseMulta, Estado, PeriodoMulta, TipoMulta } from './api';
 
 let moedaActual = 'MT';
 export const definirMoeda = (m: string) => (moedaActual = m);
@@ -9,6 +9,24 @@ export function mt(v: number | null | undefined, moeda = moedaActual): string {
   const c = Math.round(Math.abs(v) * 100);
   const inteiro = String(Math.floor(c / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   return `${v < 0 ? '−' : ''}${inteiro},${String(c % 100).padStart(2, '0')} ${moeda}`;
+}
+
+/**
+ * Lê um valor em dinheiro escrito à mão: «1 500,50», «1.500,50», «1500.5» e «1.500» (mil e quinhentos).
+ * Dinheiro tem no máximo 2 casas, por isso um ponto seguido de 3 algarismos separa milhares.
+ */
+export function lerValor(texto: string): number {
+  let s = String(texto).replace(/\s/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  return Number(s);
+}
+
+/** Mostra por baixo do campo o valor tal como foi entendido. */
+export function valorLido(texto: string, moeda = moedaActual): string | undefined {
+  if (!texto.trim()) return undefined;
+  const v = lerValor(texto);
+  return Number.isFinite(v) ? mt(v, moeda) : 'Valor inválido';
 }
 
 /** Versão curta para gráficos: 12,5 mil */
@@ -65,7 +83,9 @@ export const TIPOS_MULTA: Record<TipoMulta, string> = {
 
 export const PERIODOS: Record<PeriodoMulta, string> = { DIA: 'dia', SEMANA: 'semana', MES: 'mês' };
 
-export function descreverMulta(r: { tipo: TipoMulta; periodo: PeriodoMulta; valor: number; tectoPct: number | null; diasTolerancia: number }, moeda = moedaActual) {
+export const BASES_MULTA: Record<BaseMulta, string> = { CAPITAL_INICIAL: 'Valor emprestado', CAPITAL_EM_DIVIDA: 'O que falta devolver' };
+
+export function descreverMulta(r: { tipo: TipoMulta; periodo: PeriodoMulta; valor: number; tectoPct: number | null; diasTolerancia: number; base?: BaseMulta }, moeda = moedaActual) {
   let s =
     r.tipo === 'NENHUMA'
       ? 'Sem multa'
@@ -78,6 +98,7 @@ export function descreverMulta(r: { tipo: TipoMulta; periodo: PeriodoMulta; valo
           : `${pct(r.valor, 4)} do capital, uma só vez`;
   if (r.tipo !== 'NENHUMA' && r.tectoPct != null) s += ` · tecto ${pct(r.tectoPct, 2)} do capital`;
   if (r.diasTolerancia) s += ` · ${r.diasTolerancia} dia(s) de tolerância`;
+  if (r.base === 'CAPITAL_EM_DIVIDA' && r.tipo !== 'NENHUMA' && r.tipo !== 'VALOR_FIXO_UNICO') s += ' · só sobre o capital que falta devolver';
   return s;
 }
 

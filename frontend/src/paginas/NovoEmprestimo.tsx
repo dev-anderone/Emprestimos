@@ -1,11 +1,11 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, qs, type DevedorLinha, type PeriodoMulta, type TipoMulta } from '../api';
+import { api, qs, type BaseMulta, type DevedorLinha, type PeriodoMulta, type TipoMulta } from '../api';
 import { useAuth } from '../auth';
-import { data, descreverMulta, hojeISO, mt, PERIODOS, somarDias, TIPOS_MULTA } from '../fmt';
-import { Botao, Cabecalho, Campo, Cartao, Erro, Input, Linha, Select, Textarea } from '../ui';
+import { BASES_MULTA, data, descreverMulta, hojeISO, lerValor, mt, PERIODOS, somarDias, TIPOS_MULTA } from '../fmt';
+import { Botao, Cabecalho, Campo, Cartao, Erro, Input, Linha, Select, Textarea, useAtrasado } from '../ui';
 
 interface Proposta {
   devedor: { id: string; nomeCompleto: string };
@@ -25,12 +25,14 @@ const n = (s: string) => Number(String(s).replace(/\s/g, '').replace(',', '.'));
 export default function NovoEmprestimo() {
   const { pode } = useAuth();
   const nav = useNavigate();
+  const qc = useQueryClient();
   const [sp] = useSearchParams();
   const [devedorId, setDevedorId] = useState(sp.get('devedorId') ?? '');
   const [busca, setBusca] = useState('');
+  const buscaLenta = useAtrasado(busca);
   const devs = useQuery({
-    queryKey: ['devedores', busca, ''],
-    queryFn: () => api.get<DevedorLinha[]>(`/devedores${qs({ busca })}`),
+    queryKey: ['devedores', buscaLenta, ''],
+    queryFn: () => api.get<DevedorLinha[]>(`/devedores${qs({ busca: buscaLenta })}`),
     enabled: !devedorId,
     placeholderData: (a) => a,
   });
@@ -51,6 +53,7 @@ export default function NovoEmprestimo() {
     valorMulta: '',
     tectoMultaPct: '',
     diasTolerancia: '0',
+    baseMulta: 'CAPITAL_INICIAL' as BaseMulta,
     observacoes: '',
   });
   const [ajustar, setAjustar] = useState(false);
@@ -70,13 +73,13 @@ export default function NovoEmprestimo() {
     setAjustar(false);
   }, [prop.data]);
 
-  const capital = n(f.capital) || 0;
+  const capital = lerValor(f.capital) || 0;
   const taxa = n(f.taxaJuro) || 0;
   const juros = Math.round(capital * taxa) / 100;
   const disponivel = Math.max(0, prop.data?.capitalDisponivel ?? 0);
   const semCapital = !!prop.data && disponivel <= 0;
   const excede = !!prop.data && !semCapital && capital > disponivel;
-  const regra = { tipo: f.tipoMulta, periodo: f.periodoMulta, valor: n(f.valorMulta) || 0, tectoPct: f.tectoMultaPct === '' ? null : n(f.tectoMultaPct), diasTolerancia: Number(f.diasTolerancia) || 0 };
+  const regra = { tipo: f.tipoMulta, periodo: f.periodoMulta, valor: (f.tipoMulta === 'VALOR_FIXO_UNICO' ? lerValor(f.valorMulta) : n(f.valorMulta)) || 0, tectoPct: f.tectoMultaPct === '' ? null : n(f.tectoMultaPct), diasTolerancia: Number(f.diasTolerancia) || 0, base: f.baseMulta };
 
   const m = useMutation({
     mutationFn: () =>
@@ -87,7 +90,7 @@ export default function NovoEmprestimo() {
         dataDevolucao: f.dataDevolucao,
         observacoes: f.observacoes || null,
         ...(ajustar
-          ? { taxaJuro: taxa, tipoMulta: f.tipoMulta, periodoMulta: f.periodoMulta, valorMulta: regra.valor, tectoMultaPct: regra.tectoPct, diasTolerancia: regra.diasTolerancia }
+          ? { taxaJuro: taxa, tipoMulta: f.tipoMulta, periodoMulta: f.periodoMulta, valorMulta: regra.valor, tectoMultaPct: regra.tectoPct, diasTolerancia: regra.diasTolerancia, baseMulta: f.baseMulta }
           : {}),
       }),
     onSuccess: async (r) => {
@@ -95,8 +98,9 @@ export default function NovoEmprestimo() {
       if (ficheiro) {
         const fd = new FormData();
         fd.set('comprovativo', ficheiro);
-        await api.post(`/emprestimos/${r.id}/comprovativos`, fd).catch(() => undefined); // se falhar, anexa-se depois na página do empréstimo
+        await api.post(`/emprestimos/${r.id}/comprovativos`, fd).catch((e) => alert(`O empréstimo ficou registado, mas o comprovativo não foi carregado (${(e as Error).message}). Anexe-o na página do empréstimo.`));
       }
+      for (const k of ['emprestimos', 'emprestimos-painel', 'devedor', 'devedores', 'painel', 'alertas', 'grupos', 'proposta']) qc.invalidateQueries({ queryKey: [k] });
       nav(`/emprestimos/${r.id}`, { replace: true });
     },
   });
@@ -234,6 +238,17 @@ export default function NovoEmprestimo() {
                     <Campo rotulo="Dias de tolerância">
                       <Input type="number" min={0} value={f.diasTolerancia} onChange={set('diasTolerancia')} />
                     </Campo>
+                    {f.tipoMulta !== 'VALOR_FIXO_UNICO' && (
+                      <Campo rotulo="Multa sobre">
+                        <Select value={f.baseMulta} onChange={set('baseMulta')}>
+                          {Object.entries(BASES_MULTA).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </Select>
+                      </Campo>
+                    )}
                   </>
                 )}
               </div>

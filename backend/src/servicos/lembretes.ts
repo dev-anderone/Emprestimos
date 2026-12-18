@@ -28,7 +28,9 @@ export function preencher(texto: string, v: Record<string, string>) {
   return texto.replace(/\{(\w+)\}/g, (m, k: string) => v[k] ?? m);
 }
 
+/** Falhas de envio repetem-se até 3 vezes por dia e 12 no total. */
 const MAX_TENTATIVAS = 3;
+const MAX_TOTAL = 12;
 
 /**
  * Envia os lembretes devidos de uma empresa (actividade 9.3).
@@ -48,7 +50,7 @@ export async function processarLembretes(empresaId: string, opts: { ignorarHora?
     lembretesActivos: true,
   });
   const ids = emps.map((e) => e.raw.id);
-  const anteriores = await prisma.notificacao.findMany({ where: { empresaId, emprestimoId: { in: ids } }, select: { emprestimoId: true, modeloId: true, estado: true } });
+  const anteriores = await prisma.notificacao.findMany({ where: { empresaId, emprestimoId: { in: ids } }, select: { emprestimoId: true, modeloId: true, estado: true, enviadoEm: true } });
   const colaboradores = new Map(
     (await prisma.utilizador.findMany({ where: { empresaId }, select: { id: true, email: true, activo: true } })).map((u) => [u.id, u]),
   );
@@ -67,8 +69,13 @@ export async function processarLembretes(empresaId: string, opts: { ignorarHora?
         (m.gatilho === 'ENTRADA_ATRASO' && e.r.estado === 'EM_ATRASO');
       if (!devido) continue;
       const hist = anteriores.filter((n) => n.emprestimoId === e.raw.id && n.modeloId === m.id);
-      if (hist.some((n) => n.estado !== 'FALHADO') || hist.length >= MAX_TENTATIVAS) continue;
-      await enviarUm(empresa, m, e, falta, colaboradores.get(e.raw.criadoPorId));
+      if (hist.some((n) => n.estado !== 'FALHADO')) continue;
+      const colab = colaboradores.get(e.raw.criadoPorId);
+      // Sem ninguém a quem enviar não vale a pena insistir: fica um só registo.
+      const semDestino = !e.raw.devedor.email && !(m.copiaColaborador && colab?.activo);
+      const falhasHoje = hist.filter((n) => +n.enviadoEm > Date.now() - 86_400_000).length;
+      if (semDestino ? hist.length > 0 : falhasHoje >= MAX_TENTATIVAS || hist.length >= MAX_TOTAL) continue;
+      await enviarUm(empresa, m, e, falta, colab);
       enviados++;
     }
   }

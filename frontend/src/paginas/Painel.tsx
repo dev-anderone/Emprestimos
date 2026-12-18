@@ -15,14 +15,15 @@ interface Painel {
   totalEmprestado: number;
   aReceber: number;
   emAtraso: number;
-  recebidoMes: number;
-  rendimentoMes: number;
-  despesasMes: number;
-  liquidoMes: number;
+  /** As contas da empresa vêm a null para quem não pode ver a análise. */
+  recebidoMes: number | null;
+  rendimentoMes: number | null;
+  despesasMes: number | null;
+  liquidoMes: number | null;
   emprestimosAbertos: number;
-  capitalSocial: number;
-  capitalEmCirculacao: number;
-  capitalDisponivel: number;
+  capitalSocial: number | null;
+  capitalEmCirculacao: number | null;
+  capitalDisponivel: number | null;
   devedoresEmAtraso: number;
   atrasos: Emprestimo[];
   aVencer: Emprestimo[];
@@ -48,6 +49,8 @@ export default function PainelPagina() {
         <Kpi rotulo="Vencem em 7 dias" valor={mt(aVencer.reduce((s, e) => s + e.saldo, 0))} sub={`${aVencer.length} empréstimo(s)`} icone={<CalendarClock />} para="/alertas?ver=vencer" />
         <Kpi rotulo="Devedores em atraso" valor={p.devedoresEmAtraso} icone={<Users />} para="/devedores?situacao=atraso" />
       </div>
+      {p.capitalDisponivel != null && (
+      <>
       <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <Kpi rotulo="Recebido este mês" valor={mt(p.recebidoMes)} icone={<HandCoins />} />
         <Kpi rotulo="Rendimento do mês" valor={mt(p.rendimentoMes)} sub="juros + multas" icone={<TrendingUp />} />
@@ -64,6 +67,8 @@ export default function PainelPagina() {
           icone={<Banknote />}
         />
       </div>
+      </>
+      )}
       <Suspense fallback={<Carregando />}>{emps.data && <PainelGraficos emprestimos={emps.data} ano={Number(p.hoje.slice(0, 4))} />}</Suspense>
       <Cartao titulo="Em atraso" className="mt-3" semPadding>
         <ListaEmprestimos itens={atrasos} extra="atraso" />

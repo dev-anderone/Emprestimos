@@ -6,13 +6,13 @@ import { calcularJuros, diasEntre, paraCents } from '../calc.js';
 import { prisma } from '../db.js';
 import { calcular, capitalDaEmpresa, includeLista, listarCalculados, recalcularEPersistir, resumo } from '../servicos/emprestimos.js';
 import { apagarFicheiro, caminhoComprovativo, guardarComprovativo, upload } from '../servicos/ficheiros.js';
-import { dDate, dStr, fmtMoeda, hoje, HttpError, money, notFound, num } from '../util.js';
+import { dDate, dStr, fmtData, fmtMoeda, hoje, HttpError, money, notFound, num, zData } from '../util.js';
 
 export const emprestimosRouter = Router();
 
-const zData = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data no formato AAAA-MM-DD');
 const zTipoMulta = z.enum(['NENHUMA', 'PERCENTAGEM_PERIODO', 'VALOR_FIXO_UNICO', 'PERCENTAGEM_UNICA', 'PERCENTAGEM_MES_DIARIA']);
 const zPeriodo = z.enum(['DIA', 'SEMANA', 'MES']);
+const zBaseMulta = z.enum(['CAPITAL_INICIAL', 'CAPITAL_EM_DIVIDA']);
 
 /** Condições propostas para um novo empréstimo (RN03 / RF17). */
 async function proposta(empresaId: string, devedorId: string) {
@@ -45,15 +45,16 @@ emprestimosRouter.post('/emprestimos', exigir('EMPRESTIMOS_CRIAR'), async (req, 
   const d = z
     .object({
     devedorId: z.string(),
-    capital: z.number().positive('o valor emprestado deve ser maior que zero'),
+    capital: z.number().positive('o valor emprestado deve ser maior que zero').max(999_999_999_999),
     dataEmprestimo: zData,
     dataDevolucao: zData,
-    taxaJuro: z.number().min(0).max(1000).optional(),
+    taxaJuro: z.number().min(0).max(999.99).optional(),
     tipoMulta: zTipoMulta.optional(),
     periodoMulta: zPeriodo.optional(),
-    valorMulta: z.number().min(0).optional(),
-    tectoMultaPct: z.number().min(0).nullable().optional(),
+    valorMulta: z.number().min(0).max(999_999_999).optional(),
+    tectoMultaPct: z.number().min(0).max(999.99).nullable().optional(),
     diasTolerancia: z.number().int().min(0).max(365).optional(),
+    baseMulta: zBaseMulta.optional(),
     observacoes: z.string().nullable().optional(),
   })
     .parse(req.body);
@@ -68,18 +69,22 @@ emprestimosRouter.post('/emprestimos', exigir('EMPRESTIMOS_CRIAR'), async (req, 
     valorMulta: d.valorMulta ?? p.valorMulta,
     tectoMultaPct: d.tectoMultaPct === undefined ? p.tectoMultaPct : d.tectoMultaPct,
     diasTolerancia: d.diasTolerancia ?? p.diasTolerancia,
+    baseMulta: d.baseMulta ?? ('CAPITAL_INICIAL' as const),
   };
   const ajustado = final.taxaJuro !== p.taxaJuro ||
     final.tipoMulta !== p.tipoMulta ||
     final.periodoMulta !== p.periodoMulta ||
     final.valorMulta !== p.valorMulta ||
     final.tectoMultaPct !== p.tectoMultaPct ||
-    final.diasTolerancia !== p.diasTolerancia;
+    final.diasTolerancia !== p.diasTolerancia ||
+    final.baseMulta !== 'CAPITAL_INICIAL';
   if (ajustado && !tem(req, 'TAXA_INDIVIDUAL')) {
     throw new HttpError(403, 'Não tem permissão para alterar a taxa ou a multa propostas.');
   }
   const capitalCents = paraCents(d.capital);
   const e = await prisma.$transaction(async (tx) => {
+    // Um empréstimo de cada vez por empresa: dois em simultâneo não podem gastar o mesmo capital.
+    await tx.$queryRaw `SELECT id FROM "Empresa" WHERE id = ${req.ctx.empresaId} FOR UPDATE`;
     // Só se empresta o que a empresa tem: o capital social menos o que já está emprestado.
     const c = await capitalDaEmpresa(req.ctx.empresaId, tx);
     if (c.disponivelCents <= 0) {
@@ -102,6 +107,7 @@ emprestimosRouter.post('/emprestimos', exigir('EMPRESTIMOS_CRIAR'), async (req, 
         valorMulta: final.valorMulta,
         tectoMultaPct: final.tectoMultaPct,
         diasTolerancia: final.diasTolerancia,
+        baseMulta: final.baseMulta,
         lembretesActivos: p.devedor.lembretesActivos,
         observacoes: d.observacoes || null,
         criadoPorId: req.ctx.userId,
@@ -186,20 +192,56 @@ const zJustificacao = z.string().trim().min(5, 'indique a justificação (mín. 
 
 /** Perdão (total ou parcial) da multa, com justificação obrigatória (RN08). */
 emprestimosRouter.post('/emprestimos/:id/perdoar-multa', exigir('MULTA_PERDOAR'), async (req, res) => {
-  const d = z.object({ valor: z.number().positive(), justificacao: zJustificacao }).parse(req.body);
+  const d = z.object({ valor: z.number().positive().max(999_999_999_999), justificacao: zJustificacao }).parse(req.body);
   await prisma.$transaction(async (tx) => {
-    const e = await tx.emprestimo.findFirst({ where: { id: String(req.params.id), empresaId: req.ctx.empresaId }, include: { pagamentos: true } });
+    await tx.$queryRaw `SELECT id FROM "Emprestimo" WHERE id = ${String(req.params.id)} AND "empresaId" = ${req.ctx.empresaId} FOR UPDATE`;
+    const e = await tx.emprestimo.findFirst({ where: { id: String(req.params.id), empresaId: req.ctx.empresaId }, include: { pagamentos: true, perdoes: true } });
     if (!e)
       throw notFound('Empréstimo');
+    if (e.estado === 'CANCELADA')
+      throw new HttpError(400, 'Este empréstimo está anulado.');
     const r = calcular(e);
     const perdoavel = r.multaCents - r.pagoMultaCents;
     const valorCents = paraCents(d.valor);
     if (valorCents > perdoavel)
       throw new HttpError(400, `Só pode perdoar até ${fmtMoeda(perdoavel)} de multa por pagar.`);
     const novo = paraCents(e.multaPerdoada) + valorCents;
+    // O perdão fica com a data de hoje: não altera a imputação dos pagamentos já feitos.
+    await tx.perdaoMulta.create({
+      data: { empresaId: req.ctx.empresaId, emprestimoId: e.id, valor: money(valorCents), data: dDate(hoje()), justificacao: d.justificacao, criadoPorId: req.ctx.userId },
+    });
     await tx.emprestimo.update({ where: { id: e.id }, data: { multaPerdoada: money(novo) } });
     await recalcularEPersistir(tx, req.ctx.empresaId, e.id);
     await auditar(req, { accao: 'PERDOAR_MULTA', entidade: 'Emprestimo', entidadeId: e.id, detalhe: d.justificacao, antes: { multaPerdoada: num(e.multaPerdoada) }, depois: { multaPerdoada: novo / 100 } }, tx);
+  });
+  res.json({ ok: true });
+});
+
+/**
+ * Escolhe sobre que valor incide a multa: o valor emprestado ou só o capital que falta devolver.
+ * Vale para o empréstimo inteiro: a multa e a repartição dos pagamentos são recalculadas.
+ */
+emprestimosRouter.post('/emprestimos/:id/base-multa', exigir('TAXA_INDIVIDUAL'), async (req, res) => {
+  const d = z.object({ base: zBaseMulta, justificacao: zJustificacao }).parse(req.body);
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw `SELECT id FROM "Emprestimo" WHERE id = ${String(req.params.id)} AND "empresaId" = ${req.ctx.empresaId} FOR UPDATE`;
+    const e = await tx.emprestimo.findFirst({ where: { id: String(req.params.id), empresaId: req.ctx.empresaId }, include: { pagamentos: true, perdoes: true } });
+    if (!e)
+      throw notFound('Empréstimo');
+    if (['CANCELADA', 'INCOBRAVEL', 'LIQUIDADA'].includes(e.estado))
+      throw new HttpError(400, 'Este empréstimo já está fechado.');
+    if (e.baseMulta === d.base)
+      throw new HttpError(400, 'A multa já é calculada assim.');
+    const antes = calcular(e);
+    await tx.emprestimo.update({ where: { id: e.id }, data: { baseMulta: d.base } });
+    const { resultado } = await recalcularEPersistir(tx, req.ctx.empresaId, e.id);
+    if (resultado.excessoCents > 0)
+      throw new HttpError(400, 'Com esta escolha, o que já foi pago ultrapassa a dívida. Não é possível mudar.');
+    await auditar(req, {
+      accao: 'ALTERAR', entidade: 'Emprestimo', entidadeId: e.id, detalhe: d.justificacao,
+      antes: { baseMulta: e.baseMulta, multa: antes.multaCents / 100, saldo: antes.saldoCents / 100 },
+      depois: { baseMulta: d.base, multa: resultado.multaCents / 100, saldo: resultado.saldoCents / 100 },
+    }, tx);
   });
   res.json({ ok: true });
 });
@@ -208,7 +250,7 @@ emprestimosRouter.post('/emprestimos/:id/perdoar-multa', exigir('MULTA_PERDOAR')
 emprestimosRouter.post('/emprestimos/:id/estado', exigir('REGISTOS_ANULAR'), async (req, res) => {
   const d = z.object({ estado: z.enum(['CANCELADA', 'INCOBRAVEL']), justificacao: zJustificacao }).parse(req.body);
   await prisma.$transaction(async (tx) => {
-    const e = await tx.emprestimo.findFirst({ where: { id: String(req.params.id), empresaId: req.ctx.empresaId }, include: { pagamentos: true } });
+    const e = await tx.emprestimo.findFirst({ where: { id: String(req.params.id), empresaId: req.ctx.empresaId }, include: { pagamentos: true, perdoes: true } });
     if (!e)
       throw notFound('Empréstimo');
     if (e.estado === 'CANCELADA')
@@ -229,6 +271,29 @@ emprestimosRouter.post('/emprestimos/:id/estado', exigir('REGISTOS_ANULAR'), asy
   res.json({ ok: true });
 });
 
+/** Desfaz uma anulação ou um «incobrável» marcado por engano (ou quando o devedor afinal paga). */
+emprestimosRouter.post('/emprestimos/:id/reabrir', exigir('REGISTOS_ANULAR'), async (req, res) => {
+  const d = z.object({ justificacao: zJustificacao }).parse(req.body);
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw `SELECT id FROM "Empresa" WHERE id = ${req.ctx.empresaId} FOR UPDATE`;
+    const e = await tx.emprestimo.findFirst({ where: { id: String(req.params.id), empresaId: req.ctx.empresaId } });
+    if (!e)
+      throw notFound('Empréstimo');
+    if (e.estado !== 'CANCELADA' && e.estado !== 'INCOBRAVEL')
+      throw new HttpError(400, 'Só se reabre um empréstimo anulado ou incobrável.');
+    if (e.estado === 'CANCELADA') {
+      // Um empréstimo anulado não contava no capital emprestado: ao reabrir volta a contar.
+      const c = await capitalDaEmpresa(req.ctx.empresaId, tx);
+      if (paraCents(e.capital) > c.disponivelCents)
+        throw new HttpError(400, `O capital disponível é ${fmtMoeda(Math.max(0, c.disponivelCents))}. Não chega para reabrir este empréstimo.`);
+    }
+    await tx.emprestimo.update({ where: { id: e.id }, data: { estado: 'ACTIVA', motivoEstado: null, anuladoPorId: null, anuladoEm: null } });
+    const { resultado } = await recalcularEPersistir(tx, req.ctx.empresaId, e.id);
+    await auditar(req, { accao: 'REABRIR', entidade: 'Emprestimo', entidadeId: e.id, detalhe: d.justificacao, antes: { estado: e.estado, motivo: e.motivoEstado }, depois: { estado: resultado.estado, saldo: resultado.saldoCents / 100 } }, tx);
+  });
+  res.json({ ok: true });
+});
+
 emprestimosRouter.patch('/emprestimos/:id/lembretes', exigir('LEMBRETES_CONFIG'), async (req, res) => {
   const { activo } = z.object({ activo: z.boolean() }).parse(req.body);
   const e = await prisma.emprestimo.findFirst({ where: { id: String(req.params.id), empresaId: req.ctx.empresaId } });
@@ -243,7 +308,7 @@ emprestimosRouter.patch('/emprestimos/:id/lembretes', exigir('LEMBRETES_CONFIG')
 emprestimosRouter.post('/emprestimos/:id/pagamentos', exigir('PAGAMENTOS_REGISTAR'), upload.single('comprovativo'), async (req, res) => {
   const d = z
     .object({
-    valor: z.coerce.number().positive('o valor deve ser maior que zero'),
+    valor: z.coerce.number().positive('o valor deve ser maior que zero').max(999_999_999_999),
     dataPagamento: zData,
     meioPagamento: z.string().trim().min(2),
     referencia: z.string().trim().optional(),
@@ -259,13 +324,17 @@ emprestimosRouter.post('/emprestimos/:id/pagamentos', exigir('PAGAMENTOS_REGISTA
     const pag = await prisma.$transaction(async (tx) => {
       // Bloqueia o empréstimo para evitar pagamentos simultâneos.
       await tx.$queryRaw `SELECT id FROM "Emprestimo" WHERE id = ${String(req.params.id)} AND "empresaId" = ${req.ctx.empresaId} FOR UPDATE`;
-      const e = await tx.emprestimo.findFirst({ where: { id: String(req.params.id), empresaId: req.ctx.empresaId }, include: { pagamentos: true } });
+      const e = await tx.emprestimo.findFirst({ where: { id: String(req.params.id), empresaId: req.ctx.empresaId }, include: { pagamentos: true, perdoes: true } });
       if (!e)
         throw notFound('Empréstimo');
       if (['CANCELADA', 'INCOBRAVEL', 'LIQUIDADA'].includes(e.estado))
         throw new HttpError(400, 'Este empréstimo não aceita pagamentos.');
       if (d.dataPagamento < dStr(e.dataEmprestimo))
         throw new HttpError(400, 'A data do pagamento é anterior à data do empréstimo.');
+      // Um pagamento anterior a um perdão iria pagar multa que entretanto foi perdoada.
+      const ultimoPerdao = e.perdoes.map((x) => dStr(x.data)).sort().at(-1);
+      if (ultimoPerdao && d.dataPagamento < ultimoPerdao)
+        throw new HttpError(400, `Este empréstimo teve multa perdoada em ${fmtData(ultimoPerdao)}. O pagamento não pode ter data anterior.`);
       const antes = calcular(e, d.dataPagamento);
       const { proximoRecibo } = await tx.empresa.update({
         where: { id: req.ctx.empresaId },

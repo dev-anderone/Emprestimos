@@ -26,7 +26,8 @@ services:
       DATABASE_URL: postgresql://sgcd:${POSTGRES_PASSWORD:-sgcd}@db:5432/sgcd
       UPLOAD_DIR: /data/uploads
     ports:
-      - "3000:3000"
+      # Só no próprio servidor: quem vem de fora entra pelo proxy HTTPS (Caddy).
+      - "127.0.0.1:3000:3000"
     volumes:
       - uploads:/data/uploads
 

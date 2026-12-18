@@ -3,11 +3,10 @@ import { z } from 'zod';
 import { auditar } from '../auditoria.js';
 import { exigir } from '../auth.js';
 import { prisma } from '../db.js';
-import { cents, dDate, dStr, notFound, num } from '../util.js';
+import { cents, dDate, dStr, notFound, num, zData } from '../util.js';
 
 export const despesasRouter = Router();
 
-const zData = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data no formato AAAA-MM-DD');
 const zDespesa = z.object({
   descricao: z.string().trim().min(2, 'indique a descrição'),
   categoria: z.string().trim().max(60).nullable().optional(),

@@ -1,14 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { exigir } from '../auth.js';
+import { exigir, tem } from '../auth.js';
 import { crescimento, diasEntre, somarDias } from '../calc.js';
 import { prisma } from '../db.js';
 import { capitalDaEmpresa, listarCalculados } from '../servicos/emprestimos.js';
-import { cents, dDate, dStr, hoje } from '../util.js';
+import { cents, dDate, dStr, hoje, zData } from '../util.js';
 
 export const analiseRouter = Router();
 
-const zData = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const ABERTOS = ['ACTIVA', 'PARCIALMENTE_PAGA', 'EM_ATRASO', 'RENEGOCIADA'];
 
 /** Painel (RF29) + alertas resumidos. */
@@ -29,18 +28,21 @@ analiseRouter.get('/painel', exigir('CONSULTAR'), async (req, res) => {
   const desp = await prisma.despesa.aggregate({ where: { empresaId: req.ctx.empresaId, data: { gte: dDate(inicioMes), lte: dDate(h) } }, _sum: { valor: true } });
   const despesasMes = desp._sum.valor ? cents(desp._sum.valor) / 100 : 0;
   const rendimentoMes = soma(pagMes.map((p) => (cents(p.parteJuros) + cents(p.parteMulta)) / 100));
+  // As contas da empresa (rendimento, despesas, capital) só para quem pode ver a análise.
+  const fin = tem(req, 'ANALISE_VER');
+  const so = (v: number) => (fin ? v : null);
   res.json({
     hoje: h,
-    capitalSocial: cap.socialCents / 100,
-    capitalEmCirculacao: cap.emCirculacaoCents / 100,
-    capitalDisponivel: cap.disponivelCents / 100,
+    capitalSocial: so(cap.socialCents / 100),
+    capitalEmCirculacao: so(cap.emCirculacaoCents / 100),
+    capitalDisponivel: so(cap.disponivelCents / 100),
     totalEmprestado: soma(emps.map((e) => e.resumo.capital)),
     aReceber: soma(abertos.map((e) => e.resumo.saldo)),
     emAtraso: soma(atraso.map((e) => e.resumo.saldo)),
-    recebidoMes: soma(pagMes.map((p) => cents(p.valor) / 100)),
-    rendimentoMes,
-    despesasMes,
-    liquidoMes: soma([rendimentoMes, -despesasMes]),
+    recebidoMes: so(soma(pagMes.map((p) => cents(p.valor) / 100))),
+    rendimentoMes: so(rendimentoMes),
+    despesasMes: so(despesasMes),
+    liquidoMes: so(soma([rendimentoMes, -despesasMes])),
     emprestimosAbertos: abertos.length,
     devedoresEmAtraso: new Set(atraso.map((e) => e.raw.devedorId)).size,
     atrasos: atraso.sort((a, b) => b.r.diasAtraso - a.r.diasAtraso).slice(0, 8).map((e) => e.resumo),

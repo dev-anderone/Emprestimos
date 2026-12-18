@@ -33,6 +33,11 @@ enum TipoMulta {
   PERCENTAGEM_MES_DIARIA // % do capital ao mês, cobrada por dia de atraso (valor ÷ 30 por dia)
 }
 
+enum BaseMulta {
+  CAPITAL_INICIAL // sobre todo o valor emprestado
+  CAPITAL_EM_DIVIDA // só sobre o capital que falta devolver
+}
+
 enum PeriodoMulta {
   DIA
   SEMANA
@@ -100,6 +105,7 @@ model Empresa {
   notificacoes  Notificacao[]
   auditoria     Auditoria[]
   despesas      Despesa[]
+  perdoes       PerdaoMulta[]
 }
 
 model Utilizador {
@@ -113,6 +119,11 @@ model Utilizador {
   activo       Boolean   @default(true)
   superAdmin   Boolean   @default(false)
   ultimoAcesso DateTime?
+  /// Sessões abertas antes deste instante deixam de valer.
+  sessoesDesde DateTime?
+  /// Pedido de nova palavra-passe: resumo (SHA-256) do código enviado por email e validade.
+  recuperacaoHash String?
+  recuperacaoAte  DateTime?
   criadoEm     DateTime  @default(now())
 
   empresa Empresa? @relation(fields: [empresaId], references: [id])
@@ -126,6 +137,7 @@ model Utilizador {
   pagamentosAnulados  Pagamento[]      @relation("PagamentoAnuladoPor")
   comprovativos       Comprovativo[]
   despesasCriadas     Despesa[]
+  perdoesConcedidos   PerdaoMulta[]
   auditoria           Auditoria[]
 
   @@index([empresaId])
@@ -203,6 +215,8 @@ model Emprestimo {
   valorMulta       Decimal          @default(0) @db.Decimal(14, 4)
   tectoMultaPct    Decimal?         @db.Decimal(7, 4)
   diasTolerancia   Int              @default(0)
+  baseMulta        BaseMulta        @default(CAPITAL_INICIAL)
+  /// Total perdoado (soma de PerdaoMulta); o cálculo usa os perdões, cada um com a sua data.
   multaPerdoada    Decimal          @default(0) @db.Decimal(14, 2)
   // Valores em cache, recalculados a cada pagamento e pela tarefa diária
   multaAcumulada   Decimal          @default(0) @db.Decimal(14, 2)
@@ -221,6 +235,7 @@ model Emprestimo {
   criadoPor    Utilizador    @relation("EmprestimoCriadoPor", fields: [criadoPorId], references: [id])
   anuladoPor   Utilizador?   @relation("EmprestimoAnuladoPor", fields: [anuladoPorId], references: [id])
   pagamentos   Pagamento[]
+  perdoes      PerdaoMulta[]
   notificacoes Notificacao[]
 
   comprovativos Comprovativo[]
@@ -255,6 +270,24 @@ model Pagamento {
 
   @@unique([empresaId, numeroRecibo])
   @@index([empresaId, dataPagamento])
+  @@index([emprestimoId])
+}
+
+/// Perdão (total ou parcial) da multa. Só conta a partir da sua data.
+model PerdaoMulta {
+  id           String   @id @default(cuid())
+  empresaId    String
+  emprestimoId String
+  valor        Decimal  @db.Decimal(14, 2)
+  data         DateTime @db.Date
+  justificacao String?
+  criadoPorId  String?
+  criadoEm     DateTime @default(now())
+
+  empresa    Empresa     @relation(fields: [empresaId], references: [id])
+  emprestimo Emprestimo  @relation(fields: [emprestimoId], references: [id])
+  criadoPor  Utilizador? @relation(fields: [criadoPorId], references: [id])
+
   @@index([emprestimoId])
 }
 
